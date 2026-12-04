@@ -130,11 +130,13 @@
 
   async function finishNewChat(run, cfg, why) {
     reloadedDuringNewChat = false;
+    const ids = L.sessionPatch(run, L.extractSessionId(location.href, cfg.sessionIdPattern), { newChat: true });
     busyAt = Date.now() - cfg.intervalSec * 1000;
     holdUntil = Date.now() + 1500;
     return patchRun(
       run,
       {
+        ...ids,
         pendingNewChat: false,
         newChatAt: null,
         newChatFromHref: null,
@@ -150,6 +152,13 @@
       },
       `Session ${run.sessions + 1} started (${why})`,
     );
+  }
+
+  // Keeps sessionId / lastSessionId in step with the page URL.
+  function syncSession(run, cfg) {
+    const patch = L.sessionPatch(run, L.extractSessionId(location.href, cfg.sessionIdPattern));
+    if (!Object.keys(patch).length) return Promise.resolve(run);
+    return patchRun(run, patch, `Session ID ${patch.sessionId}`);
   }
 
   const squash = (t) => String(t).replace(/\s+/g, ' ').trim();
@@ -255,6 +264,7 @@
       provider = A.current();
       const now = Date.now();
 
+      if (!run.pendingNewChat) run = await syncSession(run, cfg);
       if (run.pendingNewChat) {
         run = await stepNewChat(run, cfg);
         return;
@@ -299,7 +309,8 @@
     if (!cfg.queue.length) throw new Error('Queue is empty');
     busyAt = Date.now() - cfg.intervalSec * 1000;
     holdUntil = 0;
-    const run = { ...L.DEFAULT_RUN, running: true, status: 'waiting', nextAt: Date.now() };
+    const ids = L.sessionPatch(L.DEFAULT_RUN, L.extractSessionId(location.href, cfg.sessionIdPattern));
+    const run = { ...L.DEFAULT_RUN, ...ids, running: true, status: 'waiting', nextAt: Date.now() };
     await patchRun(run, {}, `Started (${provider.name})`);
     badge('running');
     tick();
@@ -329,7 +340,7 @@
 
   async function resetRun() {
     const run = await loadRun();
-    await patchRun(run, { round: 0, index: 0, sessionRounds: 0, sessions: 1, failures: 0, status: run.running ? run.status : 'stopped', message: '' }, 'Counters reset');
+    await patchRun(run, { round: 0, index: 0, sessionRounds: 0, sessions: 1, lastSessionId: run.sessionId, failures: 0, status: run.running ? run.status : 'stopped', message: '' }, 'Counters reset');
   }
 
   const handlers = {

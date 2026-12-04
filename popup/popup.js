@@ -11,6 +11,7 @@ const SETTINGS = {
   autoNewChat: { el: 'autoNewChat', type: 'bool' },
   newSessionPrompt: { el: 'newSessionPrompt', type: 'text' },
   extraFullPatterns: { el: 'extraFullPatterns', type: 'text' },
+  sessionIdPattern: { el: 'sessionIdPattern', type: 'text' },
 };
 
 const STATUS_LABEL = {
@@ -127,6 +128,15 @@ function renderStatus() {
   $('btnStart').disabled = !active;
 }
 
+function renderSessionIds() {
+  const shown = Boolean(run.sessionId || run.lastSessionId);
+  $('sessionIds').hidden = !shown;
+  $('idCurrent').textContent = run.sessionId || '(new chat — no ID yet)';
+  $('idLast').textContent = run.lastSessionId || '–';
+  $('idCurrent').title = run.sessionId;
+  $('idLast').title = run.lastSessionId;
+}
+
 function renderLog() {
   const list = $('log');
   list.replaceChildren(
@@ -227,6 +237,7 @@ function renderSettings() {
 function renderAll() {
   renderQueue();
   renderStatus();
+  renderSessionIds();
   renderLog();
 }
 

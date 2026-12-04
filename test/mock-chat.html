@@ -32,7 +32,10 @@
   const qs = new URLSearchParams(location.search);
   if (qs.get('delay')) document.getElementById('delay').value = qs.get('delay');
   if (qs.get('limit')) document.getElementById('limit').value = qs.get('limit');
-  document.getElementById('newlink').href = location.pathname + location.search;
+  document.getElementById('newlink').href = '/new' + location.search;
+  // Behave like chatgpt.com: a new chat lives at /new and only gets its
+  // /c/<id> URL (and a stable id across reloads) once the first message is sent.
+  const chatId = (location.pathname.match(/^\/c\/([\w-]+)/) || [])[1] || null;
   const log = document.getElementById('log');
   const prompt_ = document.getElementById('prompt');
   const stop = document.getElementById('stop');
@@ -52,6 +55,10 @@
     if (count >= +document.getElementById('limit').value) { notice.style.display = 'block'; return; }
     prompt_.value = '';
     add('user', text); count++;
+    if (!location.pathname.startsWith('/c/')) {
+      const id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
+      history.replaceState({}, '', '/c/' + id + location.search);
+    }
     busy = true; stop.style.display = ''; document.getElementById('send').style.display = 'none';
     const bot = add('bot', '…');
     let n = 0;

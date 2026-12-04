@@ -23,7 +23,19 @@ Built-in site support: ChatGPT (primary), Gemini, DeepSeek, Claude, Grok, Kimi. 
 2. Set **Wait after reply finishes** and **Max rounds** (0 means unlimited).
 3. Click **Start**. A small status pill appears on the page with a Stop button. The toolbar badge shows `ON`, `✓` (finished) or `!` (error).
 
-Queue messages can use `{{round}}`, `{{index}}`, `{{date}}` and `{{time}}`.
+Queue messages, and the "first message in every new chat", can use these variables:
+
+| Variable | Value |
+| --- | --- |
+| `{{round}}` | Number of the message being sent (1-based). |
+| `{{index}}` | Position of the message in the queue (1-based). |
+| `{{date}}` / `{{time}}` | Current date (`YYYY-MM-DD`) and time (`HH:MM:SS`). |
+| `{{session}}` | ID of the current chat, read from the page URL (for example the UUID in `chatgpt.com/c/<id>`). |
+| `{{lastSession}}` | ID of the chat before this one. In the first session it is the same as `{{session}}`. |
+
+A brand-new chat has no ID until its first message is sent, because the site only assigns the `/c/<id>` URL then. So in the first message of a new chat `{{session}}` is empty and `{{lastSession}}` is the chat you just left, which is what a handoff prompt such as `Continue from chat {{lastSession}}` needs. From the next message on, `{{session}}` is the new chat's ID. The popup shows both IDs while a loop is running. Unknown IDs are replaced with an empty string, never left as `{{...}}`.
+
+IDs are found automatically for ChatGPT, Claude, Grok, DeepSeek, Gemini and Kimi URLs, and for generic pages that have a UUID in the path or a `conversationId`-style query parameter. For any other URL shape, set **Session ID pattern** under Advanced to a regex; it runs on the URL path plus query and its first capture group is the ID (for example `/room-(\w+)`).
 
 | Setting | Meaning |
 | --- | --- |
@@ -33,6 +45,7 @@ Queue messages can use `{{round}}`, `{{index}}`, `{{date}}` and `{{time}}`.
 | Open a new chat when the context is full | Detects "maximum length / conversation too long / start a new chat" notices and opens a fresh chat. |
 | New chat every N rounds | Also rotate the chat proactively every N rounds. |
 | First message in every new chat | Optional handoff prompt sent first in each new chat. |
+| Session ID pattern | Optional regex to extract the chat ID from the URL when auto-detection does not fit the site. |
 | Extra "context full" phrases | One regex per line, for sites or languages not covered by the defaults. |
 
 **Save as defaults** makes the current queue and settings the starting point for tabs you open later.

@@ -22,6 +22,10 @@
       <div><b id="cSession">1</b><span>session</span></div>
       <div><b id="cNext">–</b><span>next msg</span></div>
     </div>
+    <div id="sessionIds" class="ids" hidden>
+      <div><span>session</span><code id="idCurrent"></code></div>
+      <div><span>last session</span><code id="idLast"></code></div>
+    </div>
     <div class="buttons">
       <button id="btnStart" class="primary">Start</button>
       <button id="btnStop" class="danger" hidden>Stop</button>
@@ -52,7 +56,8 @@
       <textarea id="newMsg" rows="2" placeholder="Add a message… (Ctrl/⌘+Enter to add)"></textarea>
       <button id="btnAdd">Add</button>
     </div>
-    <div class="hint">Variables: <code>{{round}}</code> <code>{{index}}</code> <code>{{date}}</code> <code>{{time}}</code></div>
+    <div class="hint">Variables: <code>{{round}}</code> <code>{{index}}</code> <code>{{date}}</code> <code>{{time}}</code> <code>{{session}}</code> <code>{{lastSession}}</code></div>
+    <div class="hint"><code>{{session}}</code> is the chat ID in the page URL; <code>{{lastSession}}</code> is the chat before it (the same chat during the first session). A brand-new chat has no ID until its first message, so <code>{{session}}</code> is empty in the first message of a new chat.</div>
   </section>
 
   <section class="card">
@@ -82,6 +87,10 @@
       <label class="stack">
         <span>First message in every new chat <small>(optional, e.g. a summary/handoff prompt; not counted as a round)</small></span>
         <textarea id="newSessionPrompt" rows="3"></textarea>
+      </label>
+      <label class="stack">
+        <span>Session ID pattern <small>(optional regex run on the URL path + query; first capture group is the ID. Leave empty to auto-detect)</small></span>
+        <input id="sessionIdPattern" type="text" placeholder="e.g. /chat/([\w-]+)">
       </label>
       <label class="stack">
         <span>Extra "context full" phrases <small>(one regex per line)</small></span>

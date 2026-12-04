@@ -61,3 +61,10 @@ summary { cursor: pointer; color: var(--muted); }
   font-family: ui-monospace, Menlo, monospace; }
 .log li { padding: 1px 0; border-bottom: 1px dotted var(--line); }
 .log time { color: var(--muted); margin-right: 6px; }
+
+.ids { display: grid; gap: 3px; margin: 4px 0 2px; font-size: 11px; }
+.ids div { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.ids span { color: var(--muted); min-width: 70px; }
+.ids code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+input[type=text] { width: 100%; font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; }

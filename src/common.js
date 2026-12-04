@@ -13,6 +13,7 @@
     roundsPerSession: 0,
     newSessionPrompt: '',
     extraFullPatterns: '',
+    sessionIdPattern: '',
   });
 
   // Engine-owned, written only by the content script. One per tab.
@@ -23,6 +24,8 @@
     round: 0,
     index: 0,
     lastIndex: 0,
+    sessionId: '',
+    lastSessionId: '',
     sessionRounds: 0,
     sessions: 1,
     nextAt: null,
@@ -67,6 +70,7 @@
       roundsPerSession: clampInt(r.roundsPerSession, 0, 100000, DEFAULT_CFG.roundsPerSession),
       newSessionPrompt: typeof r.newSessionPrompt === 'string' ? r.newSessionPrompt : '',
       extraFullPatterns: typeof r.extraFullPatterns === 'string' ? r.extraFullPatterns : '',
+      sessionIdPattern: typeof r.sessionIdPattern === 'string' ? r.sessionIdPattern.trim() : '',
     };
   }
 
@@ -78,9 +82,94 @@
       .filter(Boolean);
   }
 
+  // ------------------------------------------------------------- session id
+
+  const SESSION_MARKERS = new Set(['c', 'chat', 'chats', 's', 'app', 'search', 'conversation', 'conversations', 'thread', 'threads', 't']);
+  const SESSION_RESERVED = new Set(['new', 'download', 'settings', 'recent', 'library', 'history', 'explore', 'gems', 'share', 'shared', 'upload']);
+  const SESSION_QUERY_KEYS = ['conversationId', 'conversation_id', 'chatId', 'chat_id', 'sessionId', 'session_id', 'conversation', 'session'];
+  const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_.~-]{5,199}$/;
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+  const MAX_ID_LEN = 200;
+
+  function safeDecode(part) {
+    try {
+      return decodeURIComponent(part);
+    } catch (_) {
+      return part;
+    }
+  }
+
+  function compilePattern(pattern) {
+    if (!pattern) return null;
+    try {
+      return new RegExp(pattern);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function fromPath(pathname) {
+    const parts = pathname.split('/').filter(Boolean).map(safeDecode);
+    for (let i = parts.length - 2; i >= 0; i--) {
+      const candidate = parts[i + 1];
+      if (SESSION_MARKERS.has(parts[i].toLowerCase()) && SESSION_ID.test(candidate) && !SESSION_RESERVED.has(candidate.toLowerCase())) {
+        return candidate;
+      }
+    }
+    const uuids = pathname.match(UUID);
+    return uuids ? uuids[uuids.length - 1] : '';
+  }
+
+  function fromQuery(searchParams) {
+    for (const key of SESSION_QUERY_KEYS) {
+      const value = searchParams.get(key);
+      if (value && SESSION_ID.test(value)) return value;
+    }
+    return '';
+  }
+
+  // Returns the conversation id found in a chat URL, or '' when there is none
+  // (for example a brand-new chat that has not received its first message).
+  // A user-supplied regex, if valid, replaces the built-in rules: its first
+  // capture group (or the whole match) is the id.
+  function extractSessionId(url, pattern) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (_) {
+      return '';
+    }
+    const custom = compilePattern(pattern);
+    if (custom) {
+      const m = custom.exec(parsed.pathname + parsed.search);
+      const found = m ? (m[1] !== undefined ? m[1] : m[0]) : '';
+      return found.trim().slice(0, MAX_ID_LEN);
+    }
+    return fromPath(parsed.pathname) || fromQuery(parsed.searchParams);
+  }
+
+  // Pure rule for how the stored ids change. `state` holds the current ids and
+  // `urlId` is what the page URL says now. Returns only the fields to change.
+  //   - first id ever seen: both session and lastSession point to it
+  //   - the page moved to another chat: the old id becomes lastSession
+  //   - a new chat was opened (opts.newChat): the id we leave becomes
+  //     lastSession and the new one stays empty until the URL gets an id
+  function sessionPatch(state, urlId, opts) {
+    const current = (state && state.sessionId) || '';
+    const last = (state && state.lastSessionId) || '';
+    if (opts && opts.newChat) {
+      if (urlId && urlId === current) return {};
+      return { lastSessionId: current || last, sessionId: urlId || '' };
+    }
+    if (!urlId || urlId === current) return {};
+    return { sessionId: urlId, lastSessionId: current || last || urlId };
+  }
+
   function renderTemplate(text, run) {
     const now = new Date();
     return text
+      .replaceAll('{{session}}', run.sessionId || '')
+      .replaceAll('{{lastSession}}', run.lastSessionId || '')
       .replaceAll('{{round}}', String(run.round + 1))
       .replaceAll('{{index}}', String((run.index || 0) + 1))
       .replaceAll('{{date}}', now.toISOString().slice(0, 10))
@@ -98,5 +187,7 @@
     sanitizeCfg,
     parseQueueText,
     renderTemplate,
+    extractSessionId,
+    sessionPatch,
   });
 })(globalThis);

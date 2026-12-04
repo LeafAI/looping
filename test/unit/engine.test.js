@@ -29,6 +29,135 @@ async function drive(env, page, pred, { step = 1000, max = 300 } = {}) {
 
 const logs = (env) => env.run().log.map((l) => l.m);
 
+test('start sends the first queued message immediately and enters generating', async () => {
+  const { env, page } = await boot();
+  assert.equal((await env.command('looping/start')).ok, true);
+  await waitFor(() => env.run()?.round === 1, 'first send recorded');
+  assert.deepEqual(page.userMessages(), ['first']);
+  const run = env.run();
+  assert.equal(run.round, 1);
+  assert.equal(run.status, 'generating');
+  assert.equal(run.index, 1);
+  assert.ok(env.sent.some((m) => m.type === 'looping/badge' && m.kind === 'running'));
+});
+
+test('start with an empty queue is rejected', async () => {
+  const env = createEnv({ body: CHAT_BODY, scripts: ENGINE_SCRIPTS });
+  installChatPage(env);
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  const res = await env.command('looping/start');
+  assert.equal(res.ok, false);
+  assert.match(res.error, /empty/i);
+});
+
+test('the next message waits for the reply and for the configured interval', async () => {
+  const { env, page } = await boot({ intervalSec: 30 });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'first send');
+
+  env.advance(20000);
+  await env.tick();
+  assert.equal(page.userMessages().length, 1, 'still generating');
+
+  page.finishReply();
+  env.advance(1000);
+  await env.tick();
+  env.advance(28000);
+  await env.tick();
+  assert.equal(page.userMessages().length, 1, 'idle interval not yet elapsed');
+  assert.equal(env.run().status, 'waiting');
+
+  env.advance(3000);
+  await env.tick();
+  await waitFor(() => page.userMessages().length === 2, 'second send');
+  assert.deepEqual(page.userMessages(), ['first', 'second']);
+});
+
+test('messages go out in FIFO order and the queue cycles', async () => {
+  const { env, page } = await boot({ maxRounds: 5 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => !r.running);
+  assert.deepEqual(page.userMessages(), ['first', 'second', 'third', 'first', 'second']);
+  const run = env.run();
+  assert.equal(run.status, 'done');
+  assert.equal(run.round, 5);
+  assert.match(run.message, /max rounds/i);
+  assert.ok(env.sent.some((m) => m.kind === 'done'));
+});
+
+test('a non-cycling queue stops after its last message', async () => {
+  const { env, page } = await boot({ cycle: false, maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => !r.running);
+  assert.deepEqual(page.userMessages(), ['first', 'second', 'third']);
+  assert.equal(env.run().message, 'Queue finished');
+});
+
+test('maxRounds of 0 never stops on its own', async () => {
+  const { env, page } = await boot({ maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 8);
+  assert.equal(env.run().running, true);
+});
+
+test('context-full notice opens a new chat, then sends the new-session prompt, then continues', async () => {
+  const { env, page } = await boot({ newSessionPrompt: 'handoff {{round}}', maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 1);
+  page.finishReply();
+  page.showNotice('You\'ve reached the maximum length for this conversation.');
+  await drive(env, page, (r) => r.sessions >= 2 && r.round >= 2);
+  assert.equal(page.newChats, 1);
+  const sent = page.userMessages();
+  assert.match(sent[0], /^handoff 2$/, 'new-session prompt goes first in the new chat');
+  assert.equal(sent[1], 'second', 'queue continues where it left off');
+  assert.ok(logs(env).some((m) => /context full/.test(m)));
+  assert.ok(logs(env).some((m) => /new-session prompt/.test(m)));
+  assert.equal(env.run().round, 2, 'the new-session prompt does not count as a round');
+});
+
+test('autoNewChat off ignores context-full notices', async () => {
+  const { env, page } = await boot({ autoNewChat: false, maxRounds: 0 });
+  await env.command('looping/start');
+  page.showNotice('maximum length for this conversation');
+  await drive(env, page, (r) => r.round >= 3);
+  assert.equal(page.newChats, 0);
+  assert.equal(env.run().sessions, 1);
+});
+
+test('roundsPerSession rotates the chat proactively', async () => {
+  const { env, page } = await boot({ roundsPerSession: 2, maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.sessions >= 2 && r.round >= 3);
+  assert.ok(page.newChats >= 1);
+  assert.ok(logs(env).some((m) => /reached 2 rounds in this session/.test(m)));
+  assert.equal(env.run().sessionRounds, env.run().round - 2);
+});
+
+test('an unsent draft is never overwritten; the engine waits and retries', async () => {
+  const { env, page } = await boot();
+  env.document.getElementById('prompt-textarea').value = 'half-typed thought';
+  await env.command('looping/start');
+  await settle(60);
+  assert.deepEqual(page.userMessages(), []);
+  assert.equal(env.document.getElementById('prompt-textarea').value, 'half-typed thought');
+  assert.match(env.run().message, /unsent text/);
+  env.document.getElementById('prompt-textarea').value = '';
+  env.advance(5000);
+  await env.tick();
+  await waitFor(() => page.userMessages().length === 1, 'send after draft cleared');
+});
+
+test('repeated send failures end in an error state', async () => {
+  const { env, page } = await boot({}, { page: { accept: false } });
+  await env.command('looping/start');
+  await drive(env, page, (r) => !r.running, { step: 4000, max: 60 });
+  const run = env.run();
+  assert.equal(run.status, 'error');
+  assert.match(run.message, /Could not send/);
+  assert.ok(env.sent.some((m) => m.kind === 'error'));
+});
+
 test('text left behind by a rejected send is retried, not mistaken for a user draft', async () => {
   const { env, page } = await boot();
   page.accept = false;
@@ -40,6 +169,33 @@ test('text left behind by a rejected send is retried, not mistaken for a user dr
   await env.tick();
   await waitFor(() => page.userMessages().length === 1, 'retry succeeds');
   assert.deepEqual(page.userMessages(), ['first']);
+});
+
+test('a missing composer is reported as such', async () => {
+  const env = createEnv({ body: '<p>no chat here</p>', scripts: ENGINE_SCRIPTS });
+  await env.setCfg({ queue: QUEUE, intervalSec: 5 });
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  await env.command('looping/start');
+  for (let i = 0; i < 12 && env.run().running; i++) {
+    env.advance(4000);
+    await env.tick();
+  }
+  assert.equal(env.run().status, 'error');
+  assert.match(env.run().message, /input not found/);
+});
+
+test('stop ends the loop and clears the badge', async () => {
+  const { env, page } = await boot();
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'send');
+  assert.equal((await env.command('looping/stop')).ok, true);
+  const run = env.run();
+  assert.equal(run.running, false);
+  assert.equal(run.status, 'stopped');
+  env.advance(60000);
+  await env.tick();
+  assert.equal(page.userMessages().length, 1, 'nothing is sent after stop');
+  assert.ok(env.sent.some((m) => m.kind === 'stopped'));
 });
 
 test('Stop pressed while a send is in flight is not overwritten when the send finishes', async () => {
@@ -64,4 +220,195 @@ test('commands issued while a tick is running are applied in order, not lost', a
   assert.equal(result.ok, true);
   await drive(env, page, (r) => r.sessions >= 2);
   assert.equal(page.newChats, 1);
+});
+
+test('sendNow skips the remaining wait', async () => {
+  const { env, page } = await boot({ intervalSec: 3600 });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'send');
+  page.finishReply();
+  env.advance(2000);
+  await env.tick();
+  assert.equal(page.userMessages().length, 1);
+  assert.equal((await env.command('looping/sendNow')).ok, true);
+  await waitFor(() => page.userMessages().length === 2, 'forced send');
+});
+
+test('sendNow and newChatNow require a running loop', async () => {
+  const { env } = await boot();
+  assert.equal((await env.command('looping/sendNow')).ok, false);
+  assert.equal((await env.command('looping/newChatNow')).ok, false);
+});
+
+test('newChatNow starts a fresh chat on demand', async () => {
+  const { env, page } = await boot({ maxRounds: 0 });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'send');
+  page.finishReply();
+  assert.equal((await env.command('looping/newChatNow')).ok, true);
+  await drive(env, page, (r) => r.sessions >= 2);
+  assert.equal(page.newChats, 1);
+  assert.ok(logs(env).some((m) => /requested by user/.test(m)));
+});
+
+test('reset zeroes the counters without stopping', async () => {
+  const { env, page } = await boot({ maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 2);
+  await env.command('looping/reset');
+  const run = env.run();
+  assert.equal(run.round, 0);
+  assert.equal(run.index, 0);
+  assert.equal(run.sessions, 1);
+  assert.equal(run.running, true);
+});
+
+test('ping reports the provider and tab id', async () => {
+  const { env } = await boot();
+  const res = await env.command('looping/ping');
+  assert.deepEqual({ ok: res.ok, name: res.name, tabId: res.tabId }, { ok: true, name: 'ChatGPT', tabId: 1 });
+  assert.equal(await env.command('looping/unknown'), undefined);
+});
+
+test('the status overlay appears while running and hides after stop', async () => {
+  const { env, page } = await boot();
+  const host = () => env.document.getElementById(env.window.Looping.adapters.OVERLAY_ID);
+  assert.equal(host(), null);
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'send');
+  await env.render();
+  assert.ok(host());
+  assert.notEqual(host().style.display, 'none');
+  await env.command('looping/stop');
+  await env.render();
+  assert.equal(host().style.display, 'none');
+});
+
+test('an existing running loop resumes after a page reload', async () => {
+  const env = createEnv({ body: CHAT_BODY, scripts: ENGINE_SCRIPTS });
+  const page = installChatPage(env);
+  await env.setCfg({ queue: QUEUE, intervalSec: 5, maxRounds: 0 });
+  await env.chrome.storage.local.set({ 'run:1': { running: true, status: 'waiting', round: 3, index: 1, sessions: 1, log: [] } });
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  await env.tick();
+  env.advance(6000);
+  await env.tick();
+  await waitFor(() => env.run().round === 4, 'resumed send recorded');
+  assert.deepEqual(page.userMessages(), ['second']);
+});
+
+test('an engine without a resolvable tab id does not start', async () => {
+  const env = createEnv({ body: CHAT_BODY });
+  env.chrome.runtime.sendMessage = async () => ({ tabId: null });
+  env.load('src/common.js', 'src/adapters.js', 'src/content.js');
+  await settle(60);
+  assert.equal(env.intervals.length, 0);
+});
+
+const ID_A = '11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ID_B = '22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const ID_C = '33333333-cccc-4ccc-8ccc-cccccccccccc';
+
+test('first session: {{session}} and {{lastSession}} both point to the chat in the URL', async () => {
+  const { env, page } = await boot(
+    { queue: [{ id: 'a', text: 'now={{session}} last={{lastSession}}' }] },
+    { url: `https://chatgpt.com/c/${ID_A}` },
+  );
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'first send');
+  assert.deepEqual(page.userMessages(), [`now=${ID_A} last=${ID_A}`]);
+  assert.equal(env.run().sessionId, ID_A);
+  assert.equal(env.run().lastSessionId, ID_A);
+});
+
+test('a new chat moves the old id to {{lastSession}}; the new id appears after its first message', async () => {
+  const { env, page } = await boot(
+    {
+      queue: [{ id: 'a', text: 'Q now={{session}} last={{lastSession}}' }],
+      newSessionPrompt: 'P now=[{{session}}] last={{lastSession}}',
+      maxRounds: 0,
+    },
+    { url: `https://chatgpt.com/c/${ID_A}` },
+  );
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 1);
+  page.finishReply();
+  page.assignIdOnFirstMessage = ID_B;
+  await env.command('looping/newChatNow');
+  await drive(env, page, (r) => r.sessions >= 2 && r.round >= 2);
+
+  assert.equal(page.allSent[0], `Q now=${ID_A} last=${ID_A}`);
+  assert.equal(page.allSent[1], `P now=[] last=${ID_A}`, 'new chat has no id yet when its first message is built');
+  assert.equal(page.allSent[2], `Q now=${ID_B} last=${ID_A}`, 'queue message sees the id the first message created');
+  assert.equal(env.run().sessionId, ID_B);
+  assert.equal(env.run().lastSessionId, ID_A);
+  assert.ok(logs(env).some((m) => m.includes(`Session ID ${ID_B}`)));
+});
+
+test('across several rotations lastSession is always the previous chat', async () => {
+  const { env, page } = await boot(
+    { queue: [{ id: 'a', text: 'now={{session}} last={{lastSession}}' }], roundsPerSession: 1, maxRounds: 0 },
+    { url: `https://chatgpt.com/c/${ID_A}` },
+  );
+  const upcoming = [ID_B, ID_C];
+  env.document
+    .querySelector('[data-testid="create-new-chat-button"]')
+    .addEventListener('click', () => {
+      page.assignIdOnFirstMessage = upcoming.shift() || null;
+    });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 3 && r.sessionId === ID_C);
+  // A fresh chat has no id until its first message is sent, so each message
+  // that opens a chat sees an empty {{session}} and the previous chat as
+  // {{lastSession}}.
+  assert.deepEqual(page.allSent.slice(0, 3), [
+    `now=${ID_A} last=${ID_A}`,
+    `now= last=${ID_A}`,
+    `now= last=${ID_B}`,
+  ]);
+  assert.equal(env.run().sessionId, ID_C);
+  assert.equal(env.run().lastSessionId, ID_B);
+});
+
+test('a chat that has no id yet leaves both variables empty rather than inventing one', async () => {
+  const { env, page } = await boot({ queue: [{ id: 'a', text: '[{{session}}][{{lastSession}}]' }] }, { url: 'https://chatgpt.com/' });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'send');
+  assert.deepEqual(page.userMessages(), ['[][]']);
+});
+
+test('the user switching chats mid-loop is picked up from the URL', async () => {
+  const { env, page } = await boot(
+    { queue: [{ id: 'a', text: 'now={{session}} last={{lastSession}}' }], maxRounds: 0 },
+    { url: `https://chatgpt.com/c/${ID_A}` },
+  );
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 1);
+  env.window.history.pushState({}, '', `/c/${ID_C}`);
+  await drive(env, page, (r) => r.round >= 2);
+  assert.equal(page.userMessages()[1], `now=${ID_C} last=${ID_A}`);
+});
+
+test('a custom session id pattern from the settings is honoured', async () => {
+  const { env, page } = await boot(
+    { queue: [{ id: 'a', text: 'id={{session}}' }], sessionIdPattern: '/room-(\\w+)' },
+    { url: 'https://chatgpt.com/room-XYZ789' },
+  );
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'send');
+  assert.deepEqual(page.userMessages(), ['id=XYZ789']);
+});
+
+test('reset makes lastSession point at the current chat again', async () => {
+  const { env, page } = await boot(
+    { queue: [{ id: 'a', text: 'x' }], maxRounds: 0 },
+    { url: `https://chatgpt.com/c/${ID_A}` },
+  );
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 1);
+  env.window.history.pushState({}, '', `/c/${ID_B}`);
+  await drive(env, page, (r) => r.sessionId === ID_B);
+  assert.equal(env.run().lastSessionId, ID_A);
+  await env.command('looping/reset');
+  assert.equal(env.run().lastSessionId, ID_B);
 });

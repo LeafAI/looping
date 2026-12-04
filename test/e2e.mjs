@@ -23,7 +23,7 @@ writeFileSync(join(extDir, 'manifest.json'), JSON.stringify(manifest));
 const html = readFileSync(join(root, 'test/mock-chat.html'));
 const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(html));
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const pageUrl = `http://127.0.0.1:${server.address().port}/?delay=1&limit=3`;
+const pageUrl = `http://127.0.0.1:${server.address().port}/new?delay=1&limit=3`;
 
 const port = 9300 + Math.floor(Math.random() * 500);
 const proc = spawn(browser, [
@@ -103,7 +103,7 @@ try {
     tabId = await waitFor(findTab, 'tab with content script', 6000).catch(() => null);
   }
   if (tabId === null) throw new Error('content script never attached');
-  const cfg = { queue: [{ id: 'a', text: 'first question' }, { id: 'b', text: 'second question' }, { id: 'c', text: 'third question' }],
+  const cfg = { queue: [{ id: 'a', text: 'first question [{{session}}|{{lastSession}}]' }, { id: 'b', text: 'second question' }, { id: 'c', text: 'third question' }],
     intervalSec: 2, maxRounds: 7, cycle: true, autoNewChat: true, roundsPerSession: 0, newSessionPrompt: 'Context handoff for round {{round}}' };
   await bg.eval(`chrome.storage.local.set({['cfg:${tabId}']: ${JSON.stringify(cfg)}})`);
 
@@ -117,6 +117,8 @@ try {
   const getRun = () => bg.eval(`chrome.storage.local.get('run:${tabId}').then(r => r['run:${tabId}'])`);
   const final = await waitFor(async () => { const r = await getRun(); return r && !r.running && r; }, 'loop finished', 150000);
   const sent = await page.eval('Array.from(document.querySelectorAll(".user")).map(e => e.textContent)');
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+  const pageId = (await page.eval('location.pathname')).match(UUID)?.[0];
 
   console.log('final run state:', JSON.stringify({ status: final.status, round: final.round, sessions: final.sessions, message: final.message }));
   console.log('last log lines:\n  ' + final.log.slice(-12).map((l) => l.m).join('\n  '));
@@ -124,6 +126,9 @@ try {
   check(final.sessions >= 2, `opened new chat session(s) when context full (sessions=${final.sessions})`);
   check(final.log.some((l) => /context full/.test(l.m)), 'context-full detected from page notice');
   check(final.log.some((l) => /new-session prompt/.test(l.m)), 'new-session prompt sent in fresh chat');
+  check(final.sessionId === pageId && Boolean(pageId), `session id taken from the URL (${final.sessionId})`);
+  check(UUID.test(final.lastSessionId) && final.lastSessionId !== final.sessionId, `last session id is the previous chat (${final.lastSessionId})`);
+  check(sent.every((t) => !/\{\{/.test(t)), 'no unreplaced {{variables}} reach the chat');
   check(sent.length > 0, `current page shows user messages: ${JSON.stringify(sent)}`);
   // Popup UI smoke test, opened as a tab so it can be driven over CDP.
   const extId = new URL(sw.url).host;

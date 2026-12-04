@@ -52,6 +52,17 @@ IDs are found automatically for ChatGPT, Claude, Grok, DeepSeek, Gemini and Kimi
 
 If you have typed text in the composer, Looping will not overwrite it. It waits until the composer is empty.
 
+## Tests
+
+```sh
+bun install
+bun run check      # syntax check of every source file
+bun run test       # unit tests (jsdom), no browser needed
+bun run coverage   # same, and fails below 80% line coverage
+```
+
+The unit tests load the real `src/*.js` files into a jsdom page with a faked `chrome` API and a ChatGPT-shaped page. They cover the config validation, site adapters, context-full detection, message sending and the whole loop engine (queue order, round limit, new chat on full context, stop and resume). CI runs the same commands.
+
 ## Test without a real chat site
 
 `test/mock-chat.html` is a fake chat page with a configurable reply delay and context limit. An automated end-to-end check drives it through the real extension in Google Chrome:

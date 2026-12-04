@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - name: Unit tests with coverage gate (lines >= 80%)
+        run: bun run coverage
+      - name: Manifest is valid and its files exist
+        run: |
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const files = [m.background.service_worker, m.action.default_popup, ...m.content_scripts.flatMap((c) => c.js), ...Object.values(m.icons)];
+            const missing = files.filter((f) => !fs.existsSync(f));
+            if (m.manifest_version !== 3 || missing.length) { console.error("invalid manifest", missing); process.exit(1); }
+          '

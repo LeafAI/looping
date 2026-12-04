@@ -268,6 +268,17 @@
       });
   }
 
+  // Reads an area's visible text with any chat messages inside it removed, so
+  // a wrapper that also contains the thread cannot trigger on quoted phrases.
+  function textWithoutMessages(area, provider) {
+    if (!provider.messageSelectors.length || !queryAll(provider.messageSelectors, area).length) {
+      return (area.innerText || '').trim();
+    }
+    const copy = area.cloneNode(true);
+    queryAll(provider.messageSelectors, copy).forEach((n) => n.remove());
+    return (copy.innerText || copy.textContent || '').trim();
+  }
+
   // Only looks at notice-like UI and the area around the composer, never at
   // conversation messages, so a chat that merely *discusses* the phrase does
   // not trigger a false positive.
@@ -285,7 +296,7 @@
 
     if (composer) {
       const area = (composer.closest('form') || composer).parentElement;
-      const text = area && isVisible(area) && !inMessage(area) ? (area.innerText || '').trim() : '';
+      const text = area && isVisible(area) && !inMessage(area) ? textWithoutMessages(area, provider) : '';
       if (text && text.length < 1200 && test(text)) return text.slice(0, 120);
     } else {
       const tail = (document.body.innerText || '').slice(-1000);

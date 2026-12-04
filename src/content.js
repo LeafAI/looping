@@ -23,6 +23,7 @@
   let ticking = false;
   let lastSig = '';
   let reloadedDuringNewChat = false;
+  let lastTyped = '';
 
   new MutationObserver((records) => {
     for (const r of records) {
@@ -151,6 +152,16 @@
     );
   }
 
+  const squash = (t) => String(t).replace(/\s+/g, ' ').trim();
+
+  // True when the composer still holds the text we typed on a previous attempt
+  // that the page never accepted, as opposed to a draft the user is writing.
+  function ownLeftover(composer) {
+    if (!composer || !lastTyped) return false;
+    const current = squash(A.readText(composer));
+    return current !== '' && current === squash(lastTyped);
+  }
+
   async function trySend(run, cfg, trigger) {
     const preamble = run.preambleDue;
     const index = run.index % cfg.queue.length;
@@ -163,7 +174,9 @@
     }
 
     let working = await patchRun(run, { status: 'sending', message: '', nextAt: null });
-    const result = await A.sendMessage(provider, text, { force: trigger === 'manual-force' });
+    const leftover = ownLeftover(composer);
+    lastTyped = text;
+    const result = await A.sendMessage(provider, text, { force: trigger === 'manual-force' || leftover });
 
     if (result === 'draft') {
       holdUntil = Date.now() + DRAFT_RETRY_MS;
@@ -214,9 +227,23 @@
     return working;
   }
 
-  async function tick() {
-    if (ticking || tabId === null) return;
+  // Ticks and user commands all read-modify-write the same stored run state,
+  // so they must never interleave: a send can take seconds, and a stale
+  // snapshot written back afterwards would undo a Stop or New chat click.
+  let queue = Promise.resolve();
+  function exclusive(fn) {
+    const result = queue.then(fn);
+    queue = result.catch(() => undefined);
+    return result;
+  }
+
+  function tick() {
+    if (ticking || tabId === null) return Promise.resolve();
     ticking = true;
+    return exclusive(runTick);
+  }
+
+  async function runTick() {
     try {
       let run = await loadRun();
       if (!run.running) return;
@@ -307,11 +334,11 @@
 
   const handlers = {
     'looping/ping': async () => ({ provider: provider.id, name: provider.name, tabId }),
-    'looping/start': start,
-    'looping/stop': () => stop('Stopped by user'),
-    'looping/sendNow': sendNow,
-    'looping/newChatNow': newChatNow,
-    'looping/reset': resetRun,
+    'looping/start': () => exclusive(start),
+    'looping/stop': () => exclusive(() => stop('Stopped by user')),
+    'looping/sendNow': () => exclusive(sendNow),
+    'looping/newChatNow': () => exclusive(newChatNow),
+    'looping/reset': () => exclusive(resetRun),
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -346,7 +373,7 @@
         button:hover{background:#374151}
       </style>
       <div class="box"><span class="dot"></span><span class="txt"></span><button>Stop</button></div>`;
-    shadow.querySelector('button').addEventListener('click', () => stop('Stopped from page overlay'));
+    shadow.querySelector('button').addEventListener('click', () => exclusive(() => stop('Stopped from page overlay')));
     document.documentElement.appendChild(host);
     overlay = {
       host,

@@ -1,0 +1,211 @@
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { JSDOM, VirtualConsole } from 'jsdom';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+export const plain = (v) => JSON.parse(JSON.stringify(v));
+
+export function runSource(file, context) {
+  const path = join(root, file);
+  // A file:// URL filename lets Node attribute coverage to the real source file.
+  new vm.Script(readFileSync(path, 'utf8'), { filename: pathToFileURL(path).href }).runInContext(context);
+}
+
+export const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+export function createChrome({ tabId = 1 } = {}) {
+  const data = {};
+  const messageListeners = [];
+  const sent = [];
+  const pick = (keys) => {
+    if (keys === null || keys === undefined) return { ...data };
+    const list = Array.isArray(keys) ? keys : [keys];
+    return Object.fromEntries(list.filter((k) => k in data).map((k) => [k, clone(data[k])]));
+  };
+  const chrome = {
+    storage: {
+      local: {
+        get: async (keys) => pick(keys),
+        set: async (obj) => {
+          for (const [k, v] of Object.entries(obj)) data[k] = clone(v);
+        },
+        remove: async (keys) => {
+          for (const k of Array.isArray(keys) ? keys : [keys]) delete data[k];
+        },
+      },
+    },
+    runtime: {
+      sendMessage: async (msg) => {
+        sent.push(msg);
+        return msg.type === 'looping/whoami' ? { tabId } : { ok: true };
+      },
+      onMessage: { addListener: (fn) => messageListeners.push(fn) },
+    },
+  };
+  return { chrome, data, sent, messageListeners };
+}
+
+export const settle = (ms = 15) => new Promise((r) => setTimeout(r, ms));
+
+export async function waitFor(fn, what = 'condition', ms = 4000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timeout waiting for ${what}`);
+    await settle(5);
+  }
+}
+
+// jsdom has no layout: stub the geometry the adapters rely on for visibility.
+function stubLayout(window) {
+  const hidden = (el) => el.hidden || el.style.display === 'none';
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get() {
+      return hidden(this) ? 0 : 100;
+    },
+  });
+  // jsdom has no innerText; mimic the browser's rule of skipping hidden content.
+  const visibleText = (node) => {
+    if (node.nodeType === 3) return node.textContent;
+    if (node.nodeType !== 1 || hidden(node)) return '';
+    return [...node.childNodes].map(visibleText).join('');
+  };
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', {
+    configurable: true,
+    get() {
+      return visibleText(this);
+    },
+  });
+  window.HTMLElement.prototype.getClientRects = function () {
+    return hidden(this) ? [] : [{}];
+  };
+  window.Element.prototype.getBoundingClientRect = () => ({ width: 300, height: 40, top: 0, left: 0, right: 300, bottom: 100 });
+}
+
+export function createEnv({ url = 'https://chatgpt.com/c/abc', body = '', tabId = 1, scripts = [] } = {}) {
+  const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
+    url,
+    runScripts: 'outside-only',
+    pretendToVisual: true,
+    virtualConsole: new VirtualConsole(),
+  });
+  const { window } = dom;
+  const context = dom.getInternalVMContext();
+  stubLayout(window);
+
+  const fake = createChrome({ tabId });
+  window.chrome = fake.chrome;
+
+  const intervals = [];
+  window.setInterval = (fn, ms) => intervals.push({ fn, ms });
+  // Timeouts (used by sleep()) fire on the next macrotask instead of waiting.
+  window.setTimeout = (fn) => setTimeout(fn, 0);
+
+  const env = {
+    window,
+    document: window.document,
+    context,
+    now: 1_800_000_000_000,
+    ...fake,
+    intervals,
+    advance(ms) {
+      env.now += ms;
+    },
+    async tick() {
+      const entry = intervals.find((i) => i.ms === 1000);
+      if (!entry) throw new Error('engine tick was never scheduled');
+      await entry.fn();
+      await settle();
+    },
+    async render() {
+      await intervals.find((i) => i.ms === 500).fn();
+      await settle();
+    },
+    command(type) {
+      return new Promise((resolveCmd) => {
+        const handled = fake.messageListeners.some((l) => l({ type }, {}, resolveCmd) === true);
+        if (!handled) resolveCmd(undefined);
+      });
+    },
+    run: () => clone(fake.data[`run:${tabId}`]),
+    setCfg: (cfg) => fake.chrome.storage.local.set({ [`cfg:${tabId}`]: cfg }),
+    load: (...files) => files.forEach((f) => runSource(f, context)),
+  };
+  window.Date.now = () => env.now;
+  env.load(...scripts);
+  return env;
+}
+
+export const ENGINE_SCRIPTS = ['src/common.js', 'src/adapters.js', 'src/content.js'];
+
+// Minimal ChatGPT-shaped page. `accept` decides whether the send button works.
+export const CHAT_BODY = `
+  <main id="thread"></main>
+  <form>
+    <textarea id="prompt-textarea"></textarea>
+    <button type="button" data-testid="send-button">Send</button>
+  </form>
+  <a data-testid="create-new-chat-button" href="#new">New chat</a>`;
+
+export function installChatPage(env, { accept = true } = {}) {
+  const { document } = env;
+  const thread = document.getElementById('thread');
+  const box = document.getElementById('prompt-textarea');
+  const page = {
+    accept,
+    newChats: 0,
+    allSent: [],
+    userMessages: () => [...document.querySelectorAll('[data-message-author-role="user"]')].map((e) => e.textContent),
+    typing: () => document.querySelector('[data-testid="stop-button"]') !== null,
+    finishReply() {
+      document.querySelector('[data-testid="stop-button"]')?.remove();
+      const bot = document.createElement('div');
+      bot.setAttribute('data-message-author-role', 'assistant');
+      bot.textContent = 'ok';
+      thread.append(bot);
+    },
+    showNotice(text) {
+      const n = document.createElement('div');
+      n.setAttribute('role', 'alert');
+      n.id = 'notice';
+      n.textContent = text;
+      document.body.append(n);
+    },
+  };
+  document.querySelector('[data-testid="send-button"]').addEventListener('click', () => {
+    if (!page.accept) return;
+    const msg = document.createElement('div');
+    msg.setAttribute('data-message-author-role', 'user');
+    msg.textContent = box.value;
+    page.allSent.push(box.value);
+    thread.append(msg);
+    box.value = '';
+    const stop = document.createElement('button');
+    stop.setAttribute('data-testid', 'stop-button');
+    document.body.append(stop);
+  });
+  // Like the real site: a new chat starts at "/" and only gets its /c/<id>
+  // URL once the first message has been sent.
+  page.openedPath = null;
+  page.assignIdOnFirstMessage = null;
+  document.querySelector('[data-testid="send-button"]').addEventListener('click', () => {
+    if (page.accept && page.assignIdOnFirstMessage) {
+      env.window.history.pushState({}, '', `/c/${page.assignIdOnFirstMessage}`);
+      page.assignIdOnFirstMessage = null;
+    }
+  });
+  document.querySelector('[data-testid="create-new-chat-button"]').addEventListener('click', (e) => {
+    e.preventDefault();
+    env.window.history.pushState({}, '', page.openedPath || '/');
+    page.newChats += 1;
+    thread.replaceChildren();
+    document.getElementById('notice')?.remove();
+    document.querySelector('[data-testid="stop-button"]')?.remove();
+  });
+  return page;
+}

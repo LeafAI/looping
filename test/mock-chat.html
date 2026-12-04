@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock chat (Looping test page)</title>
+<style>
+  body { font: 14px system-ui; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  #log { flex: 1; overflow: auto; padding: 16px; }
+  .msg { margin: 6px 0; padding: 8px 10px; border-radius: 8px; max-width: 70%; white-space: pre-wrap; }
+  .user { background: #e0e7ff; margin-left: auto; }
+  .bot { background: #f1f5f9; }
+  #notice { display: none; background: #fee2e2; color: #991b1b; padding: 8px 16px; }
+  form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #ddd; }
+  #prompt { flex: 1; padding: 8px; font: inherit; }
+  #cfg { padding: 6px 16px; background: #f8fafc; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="cfg">
+  Mock chat — reply takes <input id="delay" type="number" value="3" style="width:50px">s ·
+  context fills after <input id="limit" type="number" value="4" style="width:50px"> messages ·
+  <a href="?" id="newlink">/new chat</a>
+</div>
+<div id="log"></div>
+<div id="notice" role="alert">You've reached the maximum length for this conversation. Start a new chat to continue.</div>
+<form id="form">
+  <textarea id="prompt" rows="2" placeholder="Message the mock bot"></textarea>
+  <button type="submit" id="send" aria-label="Send message">Send</button>
+  <button type="button" id="stop" aria-label="Stop streaming" style="display:none">Stop</button>
+</form>
+<script>
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('delay')) document.getElementById('delay').value = qs.get('delay');
+  if (qs.get('limit')) document.getElementById('limit').value = qs.get('limit');
+  document.getElementById('newlink').href = location.pathname + location.search;
+  const log = document.getElementById('log');
+  const prompt_ = document.getElementById('prompt');
+  const stop = document.getElementById('stop');
+  const notice = document.getElementById('notice');
+  let busy = false, count = 0;
+
+  function add(cls, text) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + cls; d.textContent = text; log.appendChild(d); log.scrollTop = 1e9;
+    return d;
+  }
+
+  document.getElementById('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = prompt_.value.trim();
+    if (!text || busy) return;
+    if (count >= +document.getElementById('limit').value) { notice.style.display = 'block'; return; }
+    prompt_.value = '';
+    add('user', text); count++;
+    busy = true; stop.style.display = ''; document.getElementById('send').style.display = 'none';
+    const bot = add('bot', '…');
+    let n = 0;
+    const total = +document.getElementById('delay').value * 4;
+    const timer = setInterval(() => {
+      bot.textContent = 'Reply #' + count + ' ' + '.'.repeat(++n);
+      if (n >= total) {
+        clearInterval(timer); busy = false; stop.style.display = 'none';
+        document.getElementById('send').style.display = '';
+        if (count >= +document.getElementById('limit').value) notice.style.display = 'block';
+      }
+    }, 250);
+  });
+  prompt_.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); document.getElementById('form').requestSubmit(); }
+  });
+</script>
+</body>
+</html>

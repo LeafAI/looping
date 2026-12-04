@@ -1,0 +1,441 @@
+(function (root) {
+  'use strict';
+  const L = root.Looping;
+  if (!L || !L.adapters || L.engineStarted) return;
+  L.engineStarted = true;
+
+  const A = L.adapters;
+  const TICK_MS = 1000;
+  const AWAIT_REPLY_MS = 8000;
+  const QUIET_MS = 2500;
+  const DRAFT_RETRY_MS = 3000;
+  const SEND_RETRY_MS = 3000;
+  const MAX_FAILURES = 8;
+  const NEW_CHAT_NAV_MS = 8000;
+  const NEW_CHAT_TIMEOUT_MS = 25000;
+  const MAX_LOG = 40;
+
+  let tabId = null;
+  let provider = A.current();
+  let busyAt = Date.now();
+  let holdUntil = 0;
+  let lastMutationAt = 0;
+  let ticking = false;
+  let lastSig = '';
+  let reloadedDuringNewChat = false;
+
+  new MutationObserver((records) => {
+    for (const r of records) {
+      const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+      if (t && t.closest && t.closest('#' + A.OVERLAY_ID)) continue;
+      lastMutationAt = Date.now();
+      return;
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+
+  // ---------------------------------------------------------------- storage
+
+  const store = {
+    async get(key, fallback) {
+      const got = await chrome.storage.local.get(key);
+      return got[key] === undefined ? fallback : got[key];
+    },
+    set: (key, value) => chrome.storage.local.set({ [key]: value }),
+  };
+
+  async function loadCfg() {
+    const defaults = await store.get(L.DEFAULTS_KEY, {});
+    return L.sanitizeCfg(await store.get(L.cfgKey(tabId), defaults));
+  }
+
+  const loadRun = async () => ({ ...L.DEFAULT_RUN, ...(await store.get(L.runKey(tabId), {})) });
+
+  // Immutable update: every change is a fresh object persisted in one write.
+  async function patchRun(run, patch, logMsg) {
+    const log = logMsg
+      ? [...run.log, { t: Date.now(), m: logMsg }].slice(-MAX_LOG)
+      : run.log;
+    const next = { ...run, ...patch, log };
+    await store.set(L.runKey(tabId), next);
+    return next;
+  }
+
+  const badge = (kind) =>
+    chrome.runtime.sendMessage({ type: 'looping/badge', kind }).catch(() => undefined);
+
+  // ----------------------------------------------------------------- engine
+
+  function isGenerating() {
+    if (provider.stopButton()) return true;
+    return provider.activity && Date.now() - lastMutationAt < QUIET_MS;
+  }
+
+  function nextIndex(cfg, index) {
+    const n = cfg.queue.length;
+    return n ? (index + 1) % n : 0;
+  }
+
+  async function fail(run, message) {
+    const next = await patchRun(run, { running: false, status: 'error', message, nextAt: null }, `Error: ${message}`);
+    badge('error');
+    return next;
+  }
+
+  function sessionFull(cfg, run) {
+    return cfg.roundsPerSession > 0 && run.sessionRounds >= cfg.roundsPerSession;
+  }
+
+  async function beginNewChat(run, reason) {
+    return patchRun(
+      run,
+      { pendingNewChat: true, status: 'new-chat', message: reason, newChatAt: null, newChatNavTried: false, nextAt: null },
+      `New chat: ${reason}`,
+    );
+  }
+
+  async function stepNewChat(run, cfg) {
+    const now = Date.now();
+    const hasMsgSel = provider.messageSelectors.length > 0;
+    const emptyChat = () => hasMsgSel && provider.messageCount() === 0 && provider.composer();
+
+    if (!run.newChatAt) {
+      if (emptyChat()) return finishNewChat(run, cfg, 'already on an empty chat');
+      let next = await patchRun(run, { newChatAt: now, newChatFromHref: location.href });
+      const how = provider.startNewChat();
+      if (how === 'navigate') {
+        next = await patchRun(next, { newChatNavTried: true }, 'No new-chat button found, navigating');
+        location.href = provider.newChatUrl();
+      }
+      return next;
+    }
+
+    const moved = reloadedDuringNewChat || location.href !== run.newChatFromHref;
+    if ((moved || emptyChat()) && provider.composer()) {
+      if (!moved || !hasMsgSel || provider.messageCount() === 0 || now - run.newChatAt > 4000) {
+        return finishNewChat(run, cfg, 'new chat ready');
+      }
+    }
+    const elapsed = now - run.newChatAt;
+    if (elapsed > NEW_CHAT_TIMEOUT_MS) return fail(run, 'Could not open a new chat (timed out)');
+    if (elapsed > NEW_CHAT_NAV_MS && !run.newChatNavTried) {
+      const target = provider.newChatUrl();
+      const next = await patchRun(run, { newChatNavTried: true }, 'New chat did not open, navigating');
+      if (target === location.href) return finishNewChat(next, cfg, 'already at new-chat URL');
+      location.href = target;
+      return next;
+    }
+    return run;
+  }
+
+  async function finishNewChat(run, cfg, why) {
+    reloadedDuringNewChat = false;
+    busyAt = Date.now() - cfg.intervalSec * 1000;
+    holdUntil = Date.now() + 1500;
+    return patchRun(
+      run,
+      {
+        pendingNewChat: false,
+        newChatAt: null,
+        newChatFromHref: null,
+        newChatNavTried: false,
+        sessionRounds: 0,
+        sessions: run.sessions + 1,
+        preambleDue: Boolean(cfg.newSessionPrompt.trim()),
+        failures: 0,
+        sawGenerating: false,
+        sentAt: null,
+        status: 'waiting',
+        message: '',
+      },
+      `Session ${run.sessions + 1} started (${why})`,
+    );
+  }
+
+  async function trySend(run, cfg, trigger) {
+    const preamble = run.preambleDue;
+    const index = run.index % cfg.queue.length;
+    const text = L.renderTemplate(preamble ? cfg.newSessionPrompt : cfg.queue[index].text, run);
+
+    const composer = provider.composer();
+    if (cfg.autoNewChat && !preamble) {
+      const hit = A.detectFull(provider, cfg.extraFullPatterns, composer);
+      if (hit) return beginNewChat(run, `context full — "${hit}"`);
+    }
+
+    let working = await patchRun(run, { status: 'sending', message: '', nextAt: null });
+    const result = await A.sendMessage(provider, text, { force: trigger === 'manual-force' });
+
+    if (result === 'draft') {
+      holdUntil = Date.now() + DRAFT_RETRY_MS;
+      return patchRun(working, { status: 'waiting', message: 'Composer has unsent text — waiting' });
+    }
+
+    if (result !== true) {
+      const failures = working.failures + 1;
+      holdUntil = Date.now() + SEND_RETRY_MS;
+      if (cfg.autoNewChat) {
+        const hit = A.detectFull(provider, cfg.extraFullPatterns, provider.composer());
+        if (hit) return beginNewChat({ ...working, failures: 0 }, `context full — "${hit}"`);
+      }
+      const reason = result === 'no-composer' ? 'chat input not found' : 'message was not accepted';
+      if (failures >= MAX_FAILURES) return fail(working, `Could not send: ${reason}`);
+      return patchRun(working, { status: 'waiting', failures, message: `Retrying: ${reason}` }, `Send failed: ${reason}`);
+    }
+
+    if (preamble) {
+      return patchRun(
+        working,
+        { preambleDue: false, sentAt: Date.now(), sawGenerating: false, failures: 0, status: 'generating', message: '' },
+        'Sent new-session prompt',
+      );
+    }
+
+    const round = run.round + 1;
+    const atEnd = !cfg.cycle && index === cfg.queue.length - 1;
+    const hitMax = cfg.maxRounds > 0 && round >= cfg.maxRounds;
+    const done = atEnd || hitMax;
+    working = await patchRun(
+      working,
+      {
+        round,
+        sessionRounds: run.sessionRounds + 1,
+        lastIndex: index,
+        index: nextIndex(cfg, index),
+        sentAt: Date.now(),
+        sawGenerating: false,
+        failures: 0,
+        status: done ? 'done' : 'generating',
+        running: !done,
+        message: done ? (hitMax ? `Reached max rounds (${cfg.maxRounds})` : 'Queue finished') : '',
+      },
+      `Round ${round}: sent #${index + 1}`,
+    );
+    if (done) badge('done');
+    return working;
+  }
+
+  async function tick() {
+    if (ticking || tabId === null) return;
+    ticking = true;
+    try {
+      let run = await loadRun();
+      if (!run.running) return;
+      const cfg = await loadCfg();
+      if (!cfg.queue.length) {
+        await fail(run, 'Queue is empty');
+        return;
+      }
+      provider = A.current();
+      const now = Date.now();
+
+      if (run.pendingNewChat) {
+        run = await stepNewChat(run, cfg);
+        return;
+      }
+
+      const generating = isGenerating();
+      if (generating) {
+        busyAt = now;
+        if (!run.sawGenerating && run.sentAt) run = await patchRun(run, { sawGenerating: true });
+      }
+      const awaitingReply = run.sentAt && !run.sawGenerating && now - run.sentAt < AWAIT_REPLY_MS;
+      if (generating || awaitingReply) {
+        if (run.status !== 'generating') await patchRun(run, { status: 'generating', nextAt: null, message: '' });
+        return;
+      }
+
+      const dueAt = Math.max(busyAt + cfg.intervalSec * 1000, holdUntil);
+      if (now < dueAt) {
+        if (run.status !== 'waiting' || run.nextAt !== dueAt) {
+          await patchRun(run, { status: 'waiting', nextAt: dueAt }, run.status === 'generating' ? 'Reply finished, waiting' : '');
+        }
+        return;
+      }
+
+      if (!run.preambleDue && sessionFull(cfg, run) && cfg.autoNewChat) {
+        await beginNewChat(run, `reached ${cfg.roundsPerSession} rounds in this session`);
+        return;
+      }
+      await trySend(run, cfg, 'auto');
+    } catch (e) {
+      console.warn('Looping: tick failed', e);
+    } finally {
+      ticking = false;
+      render();
+    }
+  }
+
+  // --------------------------------------------------------------- commands
+
+  async function start() {
+    const cfg = await loadCfg();
+    if (!cfg.queue.length) throw new Error('Queue is empty');
+    busyAt = Date.now() - cfg.intervalSec * 1000;
+    holdUntil = 0;
+    const run = { ...L.DEFAULT_RUN, running: true, status: 'waiting', nextAt: Date.now() };
+    await patchRun(run, {}, `Started (${provider.name})`);
+    badge('running');
+    tick();
+  }
+
+  async function stop(reason) {
+    const run = await loadRun();
+    await patchRun(run, { running: false, status: 'stopped', nextAt: null, pendingNewChat: false, newChatAt: null, message: '' }, reason || 'Stopped');
+    badge('stopped');
+  }
+
+  async function sendNow() {
+    const run = await loadRun();
+    if (!run.running) throw new Error('Not running');
+    busyAt = Date.now() - 86400000;
+    holdUntil = 0;
+    await patchRun(run, { sentAt: null, sawGenerating: false }, 'Send now');
+    tick();
+  }
+
+  async function newChatNow() {
+    const run = await loadRun();
+    if (!run.running) throw new Error('Not running');
+    await beginNewChat(run, 'requested by user');
+    tick();
+  }
+
+  async function resetRun() {
+    const run = await loadRun();
+    await patchRun(run, { round: 0, index: 0, sessionRounds: 0, sessions: 1, failures: 0, status: run.running ? run.status : 'stopped', message: '' }, 'Counters reset');
+  }
+
+  const handlers = {
+    'looping/ping': async () => ({ provider: provider.id, name: provider.name, tabId }),
+    'looping/start': start,
+    'looping/stop': () => stop('Stopped by user'),
+    'looping/sendNow': sendNow,
+    'looping/newChatNow': newChatNow,
+    'looping/reset': resetRun,
+  };
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    const handler = msg && handlers[msg.type];
+    if (!handler) return false;
+    handler().then(
+      (data) => sendResponse({ ok: true, ...(data || {}) }),
+      (e) => sendResponse({ ok: false, error: e.message || String(e) }),
+    );
+    return true;
+  });
+
+  // ---------------------------------------------------------------- overlay
+
+  let overlay = null;
+
+  function ensureOverlay() {
+    if (overlay) return overlay;
+    const host = document.createElement('div');
+    host.id = A.OVERLAY_ID;
+    host.style.cssText = 'all:initial;position:fixed;right:12px;bottom:12px;z-index:2147483647;';
+    const shadow = host.attachShadow({ mode: 'closed' });
+    shadow.innerHTML = `
+      <style>
+        .box{font:12px/1.4 system-ui,sans-serif;background:#111827;color:#f9fafb;border-radius:10px;padding:8px 10px;
+             box-shadow:0 4px 16px rgba(0,0,0,.35);display:flex;gap:8px;align-items:center;max-width:340px}
+        .dot{width:8px;height:8px;border-radius:50%;flex:none;background:#9ca3af}
+        .dot.waiting{background:#f59e0b}.dot.generating,.dot.sending{background:#22c55e}
+        .dot.new-chat{background:#38bdf8}.dot.error{background:#ef4444}.dot.done{background:#60a5fa}
+        .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        button{all:unset;cursor:pointer;color:#fca5a5;font-weight:600;padding:2px 6px;border-radius:6px}
+        button:hover{background:#374151}
+      </style>
+      <div class="box"><span class="dot"></span><span class="txt"></span><button>Stop</button></div>`;
+    shadow.querySelector('button').addEventListener('click', () => stop('Stopped from page overlay'));
+    document.documentElement.appendChild(host);
+    overlay = {
+      host,
+      dot: shadow.querySelector('.dot'),
+      txt: shadow.querySelector('.txt'),
+      btn: shadow.querySelector('button'),
+    };
+    return overlay;
+  }
+
+  function describe(run, cfg) {
+    const max = cfg.maxRounds > 0 ? cfg.maxRounds : '∞';
+    const head = `Looping ${run.round}/${max}`;
+    switch (run.status) {
+      case 'waiting': {
+        const sec = run.nextAt ? Math.max(0, Math.ceil((run.nextAt - Date.now()) / 1000)) : 0;
+        return `${head} · ${run.message || `next in ${sec}s`}`;
+      }
+      case 'generating':
+        return `${head} · waiting for reply`;
+      case 'sending':
+        return `${head} · sending`;
+      case 'new-chat':
+        return `${head} · opening new chat`;
+      case 'error':
+        return `${head} · ${run.message}`;
+      case 'done':
+        return `${head} · ${run.message || 'done'}`;
+      default:
+        return head;
+    }
+  }
+
+  async function render() {
+    if (tabId === null) return;
+    try {
+      const run = await loadRun();
+      const visible = run.running || run.status === 'error' || run.status === 'done';
+      if (!visible) {
+        if (overlay) overlay.host.style.display = 'none';
+        return;
+      }
+      const cfg = await loadCfg();
+      const o = ensureOverlay();
+      o.host.style.display = '';
+      const text = describe(run, cfg);
+      const sig = `${run.status}|${text}`;
+      if (sig === lastSig) return;
+      lastSig = sig;
+      o.txt.textContent = text;
+      o.txt.title = text;
+      o.dot.className = `dot ${run.status}`;
+      o.btn.style.display = run.running ? '' : 'none';
+    } catch (e) {
+      console.warn('Looping: render failed', e);
+    }
+  }
+
+  // ------------------------------------------------------------------- boot
+
+  async function resolveTabId() {
+    for (let i = 0; i < 5; i++) {
+      try {
+        const res = await chrome.runtime.sendMessage({ type: 'looping/whoami' });
+        if (res && res.tabId !== null && res.tabId !== undefined) return res.tabId;
+      } catch (_) {
+        /* service worker waking up */
+      }
+      await A.sleep(400);
+    }
+    return null;
+  }
+
+  async function boot() {
+    tabId = await resolveTabId();
+    if (tabId === null) {
+      L.engineStarted = false;
+      return;
+    }
+    const run = await loadRun();
+    reloadedDuringNewChat = Boolean(run.running && run.pendingNewChat && run.newChatAt);
+    if (run.running) {
+      busyAt = Date.now();
+      badge('running');
+    }
+    setInterval(tick, TICK_MS);
+    setInterval(render, 500);
+    tick();
+  }
+
+  boot();
+})(globalThis);

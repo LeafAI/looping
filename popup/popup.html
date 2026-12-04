@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Looping</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Looping</h1>
+    <span id="site" class="site"></span>
+  </header>
+
+  <section id="statusCard" class="card status stopped">
+    <div class="row">
+      <span id="statusDot" class="dot"></span>
+      <strong id="statusText">Stopped</strong>
+    </div>
+    <div id="statusDetail" class="muted"></div>
+    <div class="counters">
+      <div><b id="cRound">0</b><span>round</span></div>
+      <div><b id="cSession">1</b><span>session</span></div>
+      <div><b id="cNext">–</b><span>next msg</span></div>
+    </div>
+    <div class="buttons">
+      <button id="btnStart" class="primary">Start</button>
+      <button id="btnStop" class="danger" hidden>Stop</button>
+      <button id="btnSendNow" hidden>Send now</button>
+      <button id="btnNewChat" hidden>New chat</button>
+    </div>
+  </section>
+
+  <section id="injectCard" class="card warn" hidden>
+    <div id="injectText">Looping is not active on this page.</div>
+    <button id="btnInject" class="primary">Enable on this tab</button>
+  </section>
+
+  <section class="card">
+    <div class="head">
+      <h2>Message queue <span id="qCount" class="muted"></span></h2>
+      <button id="btnBulk" class="link">Bulk edit</button>
+    </div>
+    <ol id="queue" class="queue"></ol>
+    <div id="bulk" hidden>
+      <textarea id="bulkText" rows="8" placeholder="One message per block. Separate messages with a line containing only ---"></textarea>
+      <div class="buttons">
+        <button id="bulkApply" class="primary">Apply</button>
+        <button id="bulkCancel">Cancel</button>
+      </div>
+    </div>
+    <div id="adder">
+      <textarea id="newMsg" rows="2" placeholder="Add a message… (Ctrl/⌘+Enter to add)"></textarea>
+      <button id="btnAdd">Add</button>
+    </div>
+    <div class="hint">Variables: <code>{{round}}</code> <code>{{index}}</code> <code>{{date}}</code> <code>{{time}}</code></div>
+  </section>
+
+  <section class="card">
+    <h2>Settings</h2>
+    <label class="field">
+      <span>Wait after reply finishes (sec)</span>
+      <input id="intervalSec" type="number" min="1" max="86400" step="1">
+    </label>
+    <label class="field">
+      <span>Max rounds <small>(0 = unlimited)</small></span>
+      <input id="maxRounds" type="number" min="0" max="100000" step="1">
+    </label>
+    <label class="check">
+      <input id="cycle" type="checkbox">
+      <span>Loop the queue (FIFO, restart after the last message)</span>
+    </label>
+    <label class="check">
+      <input id="autoNewChat" type="checkbox">
+      <span>Open a new chat when the context is full</span>
+    </label>
+    <label class="field">
+      <span>Also new chat every N rounds <small>(0 = off)</small></span>
+      <input id="roundsPerSession" type="number" min="0" max="100000" step="1">
+    </label>
+    <details>
+      <summary>Advanced</summary>
+      <label class="stack">
+        <span>First message in every new chat <small>(optional, e.g. a summary/handoff prompt; not counted as a round)</small></span>
+        <textarea id="newSessionPrompt" rows="3"></textarea>
+      </label>
+      <label class="stack">
+        <span>Extra "context full" phrases <small>(one regex per line)</small></span>
+        <textarea id="extraFullPatterns" rows="2"></textarea>
+      </label>
+    </details>
+    <div class="buttons">
+      <button id="btnReset">Reset counters</button>
+      <button id="btnDefaults" title="Use this tab's queue and settings as the starting point for tabs you open later">Save as defaults</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Activity log</summary>
+      <ul id="log" class="log"></ul>
+    </details>
+  </section>
+
+  <script src="../src/common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -63,6 +63,81 @@ bun run coverage   # same, and fails below 80% line coverage
 
 The unit tests load the real `src/*.js` files into a jsdom page with a faked `chrome` API and a ChatGPT-shaped page. They cover the config validation, site adapters, context-full detection, message sending and the whole loop engine (queue order, round limit, new chat on full context, stop and resume). CI runs the same commands.
 
+## Zulip bot (optional)
+
+Looping can listen to a **private Zulip channel + topic** for commands, answer them in the same place, and post notifications to a **separate channel + topic**. Nothing is contacted until you enable it.
+
+### Set up
+
+1. In Zulip, create a **generic bot** (Personal settings → Bots) and note its email and API key.
+2. Create a private channel for it (for example `looping-private`) and **subscribe the bot to it**. A bot only receives messages from channels it is subscribed to.
+3. Open the Looping popup and click **Zulip bot…** (or the extension's Options page). Fill in the server URL, bot email, API key, and the command channel and topic. Optionally set a notification channel and topic, and a list of allowed senders.
+4. Click **Test connection**. It checks the sign-in and that the bot is subscribed to both channels, then **Save**. The browser asks for permission to contact your Zulip server the first time.
+
+The server URL must be `https`; plain `http` is accepted only for `localhost`. The API key is stored in this browser profile only.
+
+The bot posts "Looping bot is online" in the command topic once connected. It only reads the command topic, never other topics or channels, and ignores its own messages.
+
+### Commands
+
+Send these in the command topic. With one chat tab open no prefix is needed; with several, address one as `@label command` (labels are the site name, `chatgpt`, `chatgpt-2`, … or a name you set in the popup), or pick a default with `use <label>`.
+
+| Command | What it does |
+| --- | --- |
+| `help` | List the commands. |
+| `tabs` | List chat tabs with their state, round and last-seen time. |
+| `status` | Detailed state of a tab: round, session, queue, next send, chat ID, recent log. |
+| `queue` / `show <n>` | Show the queue, or one full message. |
+| `add <text>` | Append a message. |
+| `insert <n> <text>` | Insert a message at position n. |
+| `edit <n> <text>` | Replace message n. |
+| `remove <n>` · `move <from> <to>` · `clear` | Remove, reorder or empty the queue. |
+| `replace` + lines | Replace the whole queue. Put the messages on the following lines, separated by a line containing only `---`. |
+| `start` · `stop` | Start or stop the loop. |
+| `send` | Send the next queued message now. |
+| `newchat` | Open a new chat in the tab. |
+| `reset` | Zero the round and session counters. |
+| `refresh` | Reload the tab and keep looping. If the page is stuck (not answering at all), it is replaced by a fresh tab at the same URL and the queue, settings and label move across. |
+| `newsession [clean]` | Fresh chat in the same tab with fresh counters. Plain `newsession` keeps the queue. With `clean` the queue is replaced by the messages that follow (same `---` format); `newsession clean` alone empties it. |
+| `set <key> <value>` | Change `interval`, `rounds`, `persession`, `cycle`, `newchat` or `label`. |
+| `use <label>` | Default tab for commands without `@label`. |
+
+Examples:
+
+```
+@work add Summarise the failing tests
+@work set interval 30
+@work newsession clean
+Review the open PRs
+---
+Draft release notes
+```
+
+Queue edits keep the loop on the right message: removing or inserting a message before the one that is next does not skip or repeat anything. If a tab's page is hung, queue edits are still applied directly to its stored queue and take effect when the page recovers.
+
+### Notifications
+
+Posted to the notification channel and topic (or the command topic if none is set), batched into one message per check:
+
+- a loop **started**, **finished**, **stopped**, or **stopped with an error**
+- a **new chat session** was opened (with the previous chat ID)
+- a tab looks **hung** (its engine has not responded for the configured time, 180 s by default), and when it **recovers**
+- a tab was **closed while running**
+- optionally a **progress note** every N rounds
+
+Turning the bot on does not announce tabs that were already running; only changes after that are reported.
+
+### Security notes
+
+- Anyone who can post in the command topic can control your tabs and see their queue. Use a private channel, and set **Allowed senders** to your own email for a second layer.
+- Message text is only ever shown inside code fences or with backticks neutralised, so a queued message cannot ping people or inject Zulip markup into the bot's replies.
+- The extension asks for access only to the Zulip server you enter (an optional permission, requested when you save).
+
+### Limits
+
+- The browser must be running. Chrome suspends extension background workers when idle; Looping keeps a 30-second alarm and a long-poll connection open to stay awake, but a sleeping laptop or a closed browser means the bot is offline until it wakes.
+- A command takes effect within a few seconds. Replies longer than Zulip's limit are split into several messages.
+
 ## Test without a real chat site
 
 `test/mock-chat.html` is a fake chat page with a configurable reply delay and context limit. An automated end-to-end check drives it through the real extension in Google Chrome:
@@ -70,9 +145,10 @@ The unit tests load the real `src/*.js` files into a jsdom page with a faked `ch
 ```sh
 node test/e2e.mjs                 # uses Google Chrome on macOS
 node test/e2e.mjs /path/to/chrome # any Chromium-family binary
+node test/e2e-zulip.mjs           # the Zulip bot, against a mock Zulip server
 ```
 
-The script loads the extension through the DevTools protocol (`Extensions.loadUnpacked`), because current Chrome releases ignore `--load-extension`. It then runs a loop with a 3-message queue against the mock page, forces a context-full notice, and checks the round limit and new-chat behaviour. It also exercises the popup's queue editing. It needs Node 22 or later.
+The script loads the extension through the DevTools protocol (`Extensions.loadUnpacked`), because current Chrome releases ignore `--load-extension`. It then runs a loop with a 3-message queue against the mock page, forces a context-full notice, and checks the round limit and new-chat behaviour. It also exercises the popup's queue editing. `test/e2e-zulip.mjs` runs the same browser against `test/support/mock-zulip.mjs`, a small in-memory Zulip server, and drives the bot end to end: queue edits, start and finish notifications on a separate channel, `newsession clean`, replacing a genuinely hung tab, sender restrictions and event-queue expiry. It needs Node 22 or later.
 
 ## When a site changes its UI
 
@@ -87,8 +163,12 @@ manifest.json
 src/common.js      shared defaults, validation, templating
 src/adapters.js    per-site DOM access, context-full detection, message sending
 src/content.js     the loop engine (runs in each chat tab) and the on-page status pill
-src/background.js  per-tab cleanup and toolbar badge
+src/queue.js       pure queue/settings edits shared by the popup, the engine and the bot
+src/sites.js       the supported chat sites
+src/bot/           Zulip bot: API client, command parser, handlers, notifier, polling loop
+src/background.js  per-tab cleanup, toolbar badge, and the bot's lifecycle (alarms + long poll)
 popup/             queue editor, settings and status UI
+options/           Zulip bot settings page
 test/              mock chat page and the end-to-end script
 ```
 

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Looping — Zulip bot</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <h1>Looping — Zulip bot</h1>
+  <p class="muted">Optional. Control the queue of every chat tab from a private Zulip channel and get notified in another one. Nothing is sent anywhere until you enable this.</p>
+
+  <section class="card">
+    <label class="check"><input id="enabled" type="checkbox"> <span><b>Enable the Zulip bot</b></span></label>
+    <div id="state" class="state" role="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>Zulip server</h2>
+    <label class="stack"><span>Server URL</span><input id="serverUrl" type="text" placeholder="https://yourorg.zulipchat.com" autocomplete="off"></label>
+    <label class="stack"><span>Bot email</span><input id="email" type="text" placeholder="looping-bot@yourorg.zulipchat.com" autocomplete="off"></label>
+    <label class="stack"><span>Bot API key</span><input id="apiKey" type="password" autocomplete="off"></label>
+    <p class="hint">Create a <b>generic bot</b> in Zulip (Personal settings → Bots) and use its email and API key. The key is stored in this browser profile only.</p>
+  </section>
+
+  <section class="card">
+    <h2>Command channel + topic</h2>
+    <div class="two">
+      <label class="stack"><span>Channel</span><input id="commandChannel" type="text" placeholder="looping-private"></label>
+      <label class="stack"><span>Topic</span><input id="commandTopic" type="text" placeholder="commands"></label>
+    </div>
+    <p class="hint">Use a <b>private</b> channel and subscribe the bot to it. Commands are only read from this exact channel + topic, and replies go back there.</p>
+    <label class="stack"><span>Allowed senders <small>(optional, emails separated by spaces or commas; empty = anyone who can post in that topic)</small></span>
+      <textarea id="allowedSenders" rows="2" placeholder="you@yourorg.com"></textarea></label>
+  </section>
+
+  <section class="card">
+    <h2>Notifications <small>(optional, a separate channel + topic)</small></h2>
+    <div class="two">
+      <label class="stack"><span>Channel</span><input id="notifyChannel" type="text" placeholder="looping-private"></label>
+      <label class="stack"><span>Topic</span><input id="notifyTopic" type="text" placeholder="notifications"></label>
+    </div>
+    <label class="field"><span>Progress note every N rounds <small>(0 = off)</small></span><input id="notifyEveryRounds" type="number" min="0" max="1000"></label>
+    <label class="field"><span>Call a tab hung after (sec)</span><input id="hangAfterSec" type="number" min="60" max="86400"></label>
+    <p class="hint">You are told when a loop starts, finishes, stops, errors, opens a new chat session, or its tab stops responding.</p>
+  </section>
+
+  <div class="buttons">
+    <button id="save" class="primary">Save</button>
+    <button id="test">Test connection</button>
+    <span id="msg" class="msg" role="status"></span>
+  </div>
+  <ul id="steps" class="steps"></ul>
+
+  <script src="../src/common.js"></script>
+  <script src="../src/bot/config.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

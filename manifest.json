@@ -4,7 +4,12 @@
   "version": "0.1.0",
   "description": "Keep AI chat sessions working: a per-tab message queue that sends the next message when the reply goes idle, opens a new chat when the context is full, and stops after N rounds.",
   "minimum_chrome_version": "114",
-  "permissions": ["storage", "scripting", "activeTab"],
+  "permissions": [
+    "storage",
+    "scripting",
+    "activeTab",
+    "alarms"
+  ],
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",
@@ -40,7 +45,12 @@
         "https://www.perplexity.ai/*",
         "https://www.doubao.com/*"
       ],
-      "js": ["src/common.js", "src/adapters.js", "src/content.js"],
+      "js": [
+        "src/common.js",
+        "src/queue.js",
+        "src/adapters.js",
+        "src/content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
@@ -57,5 +67,14 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
   }
 }

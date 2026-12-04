@@ -4,11 +4,12 @@
   "private": true,
   "description": "Queue-driven multi-round control for AI chat tabs (Chromium extension)",
   "scripts": {
-    "check": "node --check src/common.js && node --check src/adapters.js && node --check src/content.js && node --check src/background.js && node --check popup/popup.js && node --check test/e2e.mjs",
+    "check": "for f in src/*.js src/bot/*.js popup/*.js options/*.js test/*.mjs test/support/*.mjs; do node --check \"$f\" || exit 1; done",
     "test": "node --test 'test/unit/*.test.js'",
-    "coverage": "node --test --experimental-test-coverage --test-coverage-include='src/*.js' --test-coverage-lines=80 'test/unit/*.test.js'",
-    "coverage:lcov": "node --test --experimental-test-coverage --test-coverage-include='src/*.js' --test-reporter=lcov --test-reporter-destination=coverage/lcov.info 'test/unit/*.test.js'",
-    "e2e": "node test/e2e.mjs"
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include='src/*.js' --test-coverage-include='src/bot/*.js' --test-coverage-lines=80 'test/unit/*.test.js'",
+    "coverage:lcov": "node --test --experimental-test-coverage --test-coverage-include='src/*.js' --test-coverage-include='src/bot/*.js' --test-reporter=lcov --test-reporter-destination=coverage/lcov.info 'test/unit/*.test.js'",
+    "e2e": "node test/e2e.mjs",
+    "e2e:zulip": "node test/e2e-zulip.mjs"
   },
   "devDependencies": {
     "jsdom": "^26.1.0"

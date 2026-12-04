@@ -14,6 +14,7 @@
     newSessionPrompt: '',
     extraFullPatterns: '',
     sessionIdPattern: '',
+    label: '',
   });
 
   // Engine-owned, written only by the content script. One per tab.
@@ -26,6 +27,7 @@
     lastIndex: 0,
     sessionId: '',
     lastSessionId: '',
+    lastTickAt: null,
     sessionRounds: 0,
     sessions: 1,
     nextAt: null,
@@ -71,6 +73,7 @@
       newSessionPrompt: typeof r.newSessionPrompt === 'string' ? r.newSessionPrompt : '',
       extraFullPatterns: typeof r.extraFullPatterns === 'string' ? r.extraFullPatterns : '',
       sessionIdPattern: typeof r.sessionIdPattern === 'string' ? r.sessionIdPattern.trim() : '',
+      label: typeof r.label === 'string' ? r.label.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 24) : '',
     };
   }
 

@@ -14,6 +14,7 @@
   const NEW_CHAT_NAV_MS = 8000;
   const NEW_CHAT_TIMEOUT_MS = 25000;
   const MAX_LOG = 40;
+  const HEARTBEAT_MS = 10000;
 
   let tabId = null;
   let provider = A.current();
@@ -263,6 +264,7 @@
       }
       provider = A.current();
       const now = Date.now();
+      if (!run.lastTickAt || now - run.lastTickAt >= HEARTBEAT_MS) run = await patchRun(run, { lastTickAt: now });
 
       if (!run.pendingNewChat) run = await syncSession(run, cfg);
       if (run.pendingNewChat) {
@@ -338,6 +340,52 @@
     tick();
   }
 
+  // Applies one queue/settings edit inside the engine so it is serialized with
+  // ticks; the run pointers are re-aimed so no queued message is skipped.
+  async function queueOp(msg) {
+    const [cfg, run] = await Promise.all([loadCfg(), loadRun()]);
+    const res = L.applyQueueOp(cfg, run, msg.op);
+    if (!res.ok) throw new Error(res.error);
+    const next = L.sanitizeCfg(res.cfg);
+    await store.set(L.cfgKey(tabId), next);
+    if (Object.keys(res.runPatch).length) await patchRun(run, res.runPatch);
+    return { info: res.info, queueLength: next.queue.length };
+  }
+
+  function openFreshChat() {
+    if (provider.startNewChat() === 'navigate') setTimeout(() => (location.href = provider.newChatUrl()), 300);
+  }
+
+  // Fresh counters and a new chat in this same tab. With `clean` the queue is
+  // replaced by `texts` (empty means cleared); without it the queue is kept.
+  async function newSession(msg) {
+    const clean = Boolean(msg.clean);
+    const texts = Array.isArray(msg.texts) ? msg.texts : [];
+    if (!clean && texts.length) throw new Error('Messages can only be supplied together with "clean".');
+    let cfg = await loadCfg();
+    if (clean) {
+      const replaced = L.applyQueueOp(cfg, {}, { type: 'replace', texts });
+      if (!replaced.ok) throw new Error(replaced.error);
+      cfg = L.sanitizeCfg(replaced.cfg);
+      await store.set(L.cfgKey(tabId), cfg);
+    }
+    const prev = await loadRun();
+    const base = { ...L.DEFAULT_RUN, sessions: prev.sessions, sessionId: prev.sessionId, lastSessionId: prev.lastSessionId, log: prev.log };
+    if (!cfg.queue.length) {
+      await patchRun(base, {}, 'New session: queue is empty, chat opened');
+      badge('stopped');
+      openFreshChat();
+      return { started: false, queueLength: 0 };
+    }
+    busyAt = Date.now() - cfg.intervalSec * 1000;
+    holdUntil = 0;
+    const run = await patchRun({ ...base, running: true, status: 'waiting' }, {}, `New session requested (${cfg.queue.length} messages)`);
+    await beginNewChat(run, clean ? 'new session with a clean queue' : 'new session');
+    badge('running');
+    tick();
+    return { started: true, queueLength: cfg.queue.length };
+  }
+
   async function resetRun() {
     const run = await loadRun();
     await patchRun(run, { round: 0, index: 0, sessionRounds: 0, sessions: 1, lastSessionId: run.sessionId, failures: 0, status: run.running ? run.status : 'stopped', message: '' }, 'Counters reset');
@@ -350,12 +398,14 @@
     'looping/sendNow': () => exclusive(sendNow),
     'looping/newChatNow': () => exclusive(newChatNow),
     'looping/reset': () => exclusive(resetRun),
+    'looping/queueOp': (msg) => exclusive(() => queueOp(msg)),
+    'looping/newSession': (msg) => exclusive(() => newSession(msg)),
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const handler = msg && handlers[msg.type];
     if (!handler) return false;
-    handler().then(
+    handler(msg).then(
       (data) => sendResponse({ ok: true, ...(data || {}) }),
       (e) => sendResponse({ ok: false, error: e.message || String(e) }),
     );

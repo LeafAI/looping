@@ -21,6 +21,14 @@ jobs:
       - run: bun run check
       - name: Unit tests with coverage gate (lines >= 80%)
         run: bun run coverage
+      # Not yet proven on a GitHub runner (only run locally on macOS), so it
+      # reports but does not block the quality gate until it has run green.
+      - name: Chrome end-to-end tests
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
+          node test/e2e.mjs "$(command -v google-chrome-stable || command -v google-chrome)"
+          node test/e2e-zulip.mjs "$(command -v google-chrome-stable || command -v google-chrome)"
       - name: Manifest is valid and its files exist
         run: |
           node -e '

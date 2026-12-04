@@ -1,0 +1,22 @@
+:root { color-scheme: light dark; --bg:#f8fafc; --card:#fff; --fg:#0f172a; --muted:#64748b; --line:#e2e8f0; --accent:#4f46e5; --ok:#16a34a; --bad:#dc2626; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0b1020; --card:#151b2e; --fg:#e5e7eb; --muted:#94a3b8; --line:#263049; } }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 640px; padding: 24px 16px 48px; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 0 0 8px; }
+.muted, small, .hint { color: var(--muted); font-weight: 400; }
+.hint { font-size: 12px; margin: 6px 0 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+.stack { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 8px 0; }
+.field input { width: 90px; }
+.check { display: flex; gap: 8px; align-items: center; }
+input[type=text], input[type=password], input[type=number], textarea { width: 100%; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 6px 14px; border-radius: 7px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.buttons { display: flex; gap: 8px; align-items: center; }
+.msg { color: var(--muted); }
+.state { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.state.ok { color: var(--ok); } .state.bad { color: var(--bad); }
+.steps { list-style: none; padding: 0; margin: 12px 0 0; }
+.steps li { padding: 3px 0; } .steps li.ok::before { content: "✔ "; color: var(--ok); } .steps li.bad::before { content: "✖ "; color: var(--bad); }

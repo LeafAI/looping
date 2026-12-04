@@ -6,6 +6,18 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+export function loadLooping(files, extra = {}) {
+  const context = vm.createContext({ URL, URLSearchParams, TextEncoder, btoa, AbortController, setTimeout, clearTimeout, console, ...extra });
+  context.globalThis = context;
+  for (const f of files) runSource(f, context);
+  return context.Looping;
+}
+
+export const BOT_FILES = [
+  'src/common.js', 'src/queue.js', 'src/sites.js', 'src/bot/config.js', 'src/bot/zulip.js', 'src/bot/parse.js',
+  'src/bot/format.js', 'src/bot/tabs.js', 'src/bot/handlers.js', 'src/bot/bot.js', 'src/bot/notify.js',
+];
+
 export const plain = (v) => JSON.parse(JSON.stringify(v));
 
 export function runSource(file, context) {
@@ -141,7 +153,7 @@ export function createEnv({ url = 'https://chatgpt.com/c/abc', body = '', tabId 
   return env;
 }
 
-export const ENGINE_SCRIPTS = ['src/common.js', 'src/adapters.js', 'src/content.js'];
+export const ENGINE_SCRIPTS = ['src/common.js', 'src/queue.js', 'src/adapters.js', 'src/content.js'];
 
 // Minimal ChatGPT-shaped page. `accept` decides whether the send button works.
 export const CHAT_BODY = `

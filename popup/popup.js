@@ -12,6 +12,7 @@ const SETTINGS = {
   newSessionPrompt: { el: 'newSessionPrompt', type: 'text' },
   extraFullPatterns: { el: 'extraFullPatterns', type: 'text' },
   sessionIdPattern: { el: 'sessionIdPattern', type: 'text' },
+  label: { el: 'label', type: 'text' },
 };
 
 const STATUS_LABEL = {
@@ -91,7 +92,7 @@ async function ping() {
 async function inject() {
   await chrome.scripting.executeScript({
     target: { tabId },
-    files: ['src/common.js', 'src/adapters.js', 'src/content.js'],
+    files: ['src/common.js', 'src/queue.js', 'src/adapters.js', 'src/content.js'],
   });
   for (let i = 0; i < 20; i++) {
     const res = await ping();
@@ -320,6 +321,7 @@ function bindCommands() {
     }
     send('looping/reset').catch(() => undefined);
   });
+  $('btnBot').addEventListener('click', () => chrome.runtime.openOptionsPage());
   $('btnDefaults').addEventListener('click', async () => {
     await flushSave();
     await chrome.storage.local.set({ [L.DEFAULTS_KEY]: cfg });

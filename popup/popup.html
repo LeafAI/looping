@@ -63,6 +63,10 @@
   <section class="card">
     <h2>Settings</h2>
     <label class="field">
+      <span>Tab name <small>(used by the Zulip bot as <code>@name</code>)</small></span>
+      <input id="label" type="text" maxlength="24" placeholder="auto">
+    </label>
+    <label class="field">
       <span>Wait after reply finishes (sec)</span>
       <input id="intervalSec" type="number" min="1" max="86400" step="1">
     </label>
@@ -99,6 +103,7 @@
     </details>
     <div class="buttons">
       <button id="btnReset">Reset counters</button>
+      <button id="btnBot" title="Open the Zulip bot settings">Zulip bot…</button>
       <button id="btnDefaults" title="Use this tab's queue and settings as the starting point for tabs you open later">Save as defaults</button>
     </div>
   </section>

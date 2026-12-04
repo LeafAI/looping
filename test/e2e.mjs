@@ -12,7 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const browser = process.argv[2] || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const work = mkdtempSync(join(tmpdir(), 'looping-e2e-'));
 const extDir = join(work, 'ext');
-for (const p of ['manifest.json', 'src', 'popup', 'icons']) cpSync(join(root, p), join(extDir, p), { recursive: true });
+for (const p of ['manifest.json', 'src', 'popup', 'options', 'icons']) cpSync(join(root, p), join(extDir, p), { recursive: true });
 
 // Test copy only: let the content script run on the local mock server.
 const manifest = JSON.parse(readFileSync(join(extDir, 'manifest.json'), 'utf8'));

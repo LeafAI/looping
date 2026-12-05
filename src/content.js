@@ -179,10 +179,13 @@
 
   // True when the composer still holds the text we typed on a previous attempt
   // that the page never accepted, as opposed to a draft the user is writing.
-  function ownLeftover(composer) {
-    if (!composer || !lastTyped) return false;
+  function ownLeftover(composer, cfg) {
+    if (!composer) return false;
     const current = squash(A.readText(composer));
-    return current !== '' && current === squash(lastTyped);
+    if (current === '') return false;
+    if (lastTyped && current === squash(lastTyped)) return true;
+    const templates = [cfg.newSessionPrompt, ...cfg.queue.map((i) => i.text)].filter(Boolean);
+    return L.ownTextMatcher(templates)(current);
   }
 
   async function trySend(run, cfg, trigger) {
@@ -197,7 +200,7 @@
     }
 
     let working = await patchRun(run, { status: 'sending', message: '', nextAt: null });
-    const leftover = ownLeftover(composer);
+    const leftover = ownLeftover(composer, cfg);
     lastTyped = text;
     const result = await A.sendMessage(provider, text, { force: trigger === 'manual-force' || leftover });
 

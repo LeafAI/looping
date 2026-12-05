@@ -575,3 +575,45 @@ test('when only the sidebar link exists (no notice button), it is used as the fa
   assert.deepEqual(page.clicks, ['sidebar']);
   assert.equal(page.sent[0], 'queued question');
 });
+
+// ---- Text the engine typed but the page never sent, found again later ----
+
+async function bootPreamble({ prefill, lastSessionId = '6b13704f-24d8-83ee-a8a3-651d4cf1f4d8' }) {
+  const env = createEnv({ body: CHAT_BODY, scripts: ENGINE_SCRIPTS, url: 'https://chatgpt.com/' });
+  const page = installChatPage(env);
+  const prompt = 'forked from previous session {{lastSession}} continue the work';
+  await env.setCfg({ queue: [{ id: 'a', text: 'queued question' }], intervalSec: 5, maxRounds: 0, newSessionPrompt: prompt });
+  await env.chrome.storage.local.set({
+    'run:1': { running: true, status: 'waiting', round: 3, index: 0, sessions: 4, sessionRounds: 0, preambleDue: true, sessionId: '', lastSessionId, log: [] },
+  });
+  if (prefill !== undefined) env.document.getElementById('prompt-textarea').value = prefill;
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  return { env, page, prompt };
+}
+
+test('leftover engine text is recognised across a content-script reload (rendered with empty ids)', async () => {
+  // What the engine typed before the reload: the preamble rendered while the new chat had no id yet.
+  const typed = 'forked from previous session  continue the work';
+  const { env, page } = await bootPreamble({ prefill: typed });
+  for (let i = 0; i < 6; i++) { env.advance(6000); await env.tick(); }
+  await waitFor(() => page.userMessages().length >= 1, 'preamble sent', 5000).catch(() => undefined);
+  assert.equal(page.userMessages().length, 1, `the stuck text is sent instead of being treated as a user draft (run=${JSON.stringify(env.run().message)})`);
+  assert.match(page.userMessages()[0], /forked from previous session/);
+  assert.doesNotMatch(env.run().message, /unsent text/);
+});
+
+test('a real user draft is still never overwritten', async () => {
+  const { env, page } = await bootPreamble({ prefill: 'my own half-written thought' });
+  for (let i = 0; i < 6; i++) { env.advance(6000); await env.tick(); }
+  assert.equal(page.userMessages().length, 0);
+  assert.equal(env.document.getElementById('prompt-textarea').value, 'my own half-written thought');
+  assert.match(env.run().message, /unsent text/);
+});
+
+test('leftover text whose id placeholder was rendered differently is still recognised as ours', async () => {
+  const typed = 'forked from previous session 6b13704f-24d8-83ee-a8a3-651d4cf1f4d8 continue the work';
+  const { env, page } = await bootPreamble({ prefill: typed });
+  for (let i = 0; i < 6; i++) { env.advance(6000); await env.tick(); }
+  await waitFor(() => page.userMessages().length >= 1, 'sent', 5000).catch(() => undefined);
+  assert.equal(page.userMessages().length, 1);
+});

@@ -169,6 +169,34 @@
     return { sessionId: urlId, lastSessionId: current || last || urlId };
   }
 
+  // ------------------------------------------------- recognising our own text
+
+  const PLACEHOLDER = /\{\{(?:round|index|date|time|session|lastSession)\}\}/g;
+  const MIN_LITERAL_CHARS = 12;
+  const MAX_VALUE_CHARS = 80;
+  const stripSpace = (t) => String(t).replace(/\s+/g, '');
+  const escapeRegex = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // Builds a test for "is this text something the engine typed from one of
+  // these templates?". A page can keep our unsent text (ChatGPT even restores
+  // it as a draft in later new chats), and the variables inside it were filled
+  // in with whatever values were current back then, so comparing against the
+  // text we would type now fails. Whitespace is ignored and each variable may
+  // be any short value. A template with too little fixed text is skipped, or
+  // it would match a user's short draft.
+  function ownTextMatcher(templates) {
+    const patterns = [];
+    for (const template of templates) {
+      const parts = String(template).split(PLACEHOLDER).map(stripSpace);
+      if (parts.join('').length < MIN_LITERAL_CHARS) continue;
+      patterns.push(new RegExp(`^${parts.map(escapeRegex).join(`.{0,${MAX_VALUE_CHARS}}`)}$`));
+    }
+    return (text) => {
+      const flat = stripSpace(text);
+      return flat !== '' && patterns.some((p) => p.test(flat));
+    };
+  }
+
   function renderTemplate(text, run) {
     const now = new Date();
     return text
@@ -193,5 +221,6 @@
     renderTemplate,
     extractSessionId,
     sessionPatch,
+    ownTextMatcher,
   });
 })(globalThis);

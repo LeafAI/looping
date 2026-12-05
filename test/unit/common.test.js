@@ -183,3 +183,39 @@ test('sanitizeCfg trims sessionIdPattern and rejects non-strings', () => {
   assert.equal(L.sanitizeCfg({ sessionIdPattern: 5 }).sessionIdPattern, '');
   assert.equal(L.sanitizeCfg({}).sessionIdPattern, '');
 });
+
+test('ownTextMatcher accepts text rendered from a template with any variable values', () => {
+  const m = L.ownTextMatcher(['This is a new session forked from {{lastSession}} please continue the work, round {{round}}.']);
+  assert.equal(m('This is a new session forked from  please continue the work, round 4.'), true, 'empty ids');
+  assert.equal(m('This is a new session forked from 6b13704f-24d8-83ee-a8a3-651d4cf1f4d8 please continue the work, round 40.'), true);
+  assert.equal(m('This is a new session forked from\n6b13704f please   continue the work, round 4.'), true, 'whitespace is ignored');
+});
+
+test('ownTextMatcher refuses a user draft, even one that quotes part of the template', () => {
+  const m = L.ownTextMatcher(['This is a new session forked from {{lastSession}} please continue the work.']);
+  assert.equal(m('my own half-written thought'), false);
+  assert.equal(m('This is a new session forked from'), false, 'a prefix is not the whole message');
+  assert.equal(m('This is a new session forked from abc please continue the work. And also do X'), false, 'extra text means the user edited it');
+  assert.equal(m(''), false);
+  assert.equal(m('   '), false);
+});
+
+test('ownTextMatcher limits what a variable may stand for', () => {
+  const m = L.ownTextMatcher(['prefix text here {{session}} and the suffix text']);
+  assert.equal(m('prefix text here ' + 'x'.repeat(80) + ' and the suffix text'), true);
+  assert.equal(m('prefix text here ' + 'x'.repeat(200) + ' and the suffix text'), false, 'a paragraph is not an id');
+});
+
+test('ownTextMatcher ignores templates with too little fixed text and tolerates odd input', () => {
+  assert.equal(L.ownTextMatcher(['ok']).call(null, 'ok'), false, 'a short template would match a short user draft');
+  assert.equal(L.ownTextMatcher(['{{session}}'])('anything at all'), false);
+  assert.equal(L.ownTextMatcher([])('whatever'), false);
+  assert.equal(L.ownTextMatcher(['Fixed text with regex chars (a+b)? [x] {{round}} end.'])('Fixed text with regex chars (a+b)? [x] 3 end.'), true);
+  assert.equal(L.ownTextMatcher(['Fixed text with regex chars (a+b)? [x] {{round}} end.'])('Fixed text with regex chars aab [x] 3 end.'), false);
+});
+
+test('ownTextMatcher matches any of several templates', () => {
+  const m = L.ownTextMatcher(['first template of fixed text {{round}}', 'second template of other text {{round}}']);
+  assert.equal(m('second template of other text 9'), true);
+  assert.equal(m('third template nobody wrote 9'), false);
+});

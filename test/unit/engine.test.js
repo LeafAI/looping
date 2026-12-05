@@ -617,3 +617,100 @@ test('leftover text whose id placeholder was rendered differently is still recog
   await waitFor(() => page.userMessages().length >= 1, 'sent', 5000).catch(() => undefined);
   assert.equal(page.userMessages().length, 1);
 });
+
+// ---- The extension is reloaded while the page stays open ----
+
+function spyConsole(env) {
+  const calls = { warn: [], info: [] };
+  env.window.console.warn = (...a) => calls.warn.push(a.map(String).join(' '));
+  env.window.console.info = (...a) => calls.info.push(a.map(String).join(' '));
+  return calls;
+}
+
+async function running() {
+  const { env, page } = await boot({ maxRounds: 0 });
+  const calls = spyConsole(env);
+  await env.command('looping/start');
+  await waitFor(() => env.run()?.round === 1, 'first send');
+  return { env, page, calls };
+}
+
+test('after the extension is reloaded the orphaned script retires quietly instead of failing every second', async () => {
+  const { env, calls } = await running();
+  env.invalidate();
+  for (let i = 0; i < 6; i++) {
+    env.advance(1000);
+    await env.tick().catch(() => undefined);
+    await env.render().catch(() => undefined);
+  }
+  assert.deepEqual(calls.warn, [], `no repeated "tick failed" warnings: ${calls.warn.join(' | ')}`);
+  assert.equal(calls.info.length, 1, 'one note that this script retired');
+  assert.match(calls.info[0], /retired/);
+});
+
+test('a retired script removes its status pill and stops reacting to commands', async () => {
+  const { env } = await running();
+  await env.render();
+  const host = () => env.document.getElementById(env.window.Looping.adapters.OVERLAY_ID);
+  assert.ok(host(), 'the pill was showing');
+  env.invalidate();
+  env.advance(1000);
+  await env.tick().catch(() => undefined);
+  assert.equal(host(), null, 'a pill that no longer works is removed from the page');
+  assert.equal(env.window.Looping.engineStarted, false, 'a replacement script may start');
+  assert.equal(await env.command('looping/ping'), undefined, 'the command listener was detached');
+});
+
+test('retiring is idempotent and later timer calls do nothing', async () => {
+  const { env, calls } = await running();
+  env.invalidate();
+  for (let i = 0; i < 4; i++) {
+    env.advance(1000);
+    await env.tick().catch(() => undefined);
+  }
+  const before = env.sent.length;
+  for (let i = 0; i < 4; i++) {
+    env.advance(1000);
+    await env.tick().catch(() => undefined);
+    await env.render().catch(() => undefined);
+  }
+  assert.equal(env.sent.length, before, 'no further messages are attempted');
+  assert.equal(calls.info.length, 1);
+});
+
+test('an unrelated failure is still reported, not mistaken for a reload', async () => {
+  const { env, calls } = await running();
+  const original = env.chrome.storage.local.get;
+  env.chrome.storage.local.get = async () => { throw new Error('disk on fire'); };
+  env.advance(1000);
+  await env.tick().catch(() => undefined);
+  env.chrome.storage.local.get = original;
+  assert.ok(calls.warn.some((w) => /disk on fire/.test(w)), `reported: ${calls.warn.join(' | ')}`);
+  assert.equal(calls.info.length, 0, 'the script did not retire');
+  env.advance(1000);
+  await env.tick();
+  assert.equal(env.window.Looping.engineStarted, true);
+});
+
+test('an engine that starts after the extension is already gone retires without a retry storm', async () => {
+  const env = createEnv({ body: CHAT_BODY });
+  const calls = spyConsole(env);
+  let attempts = 0;
+  env.chrome.runtime.sendMessage = async () => { attempts += 1; throw new Error('Extension context invalidated.'); };
+  env.load('src/common.js', 'src/queue.js', 'src/adapters.js', 'src/content.js');
+  await settle(60);
+  assert.equal(attempts, 1, 'gives up at once instead of retrying five times');
+  assert.equal(env.intervals.length, 0, 'no timers were started');
+  assert.deepEqual(calls.warn, []);
+});
+
+test('a script injected after a reload starts normally on a page whose old script retired', async () => {
+  const { env } = await running();
+  env.invalidate();
+  env.advance(1000);
+  await env.tick().catch(() => undefined);
+  assert.equal(env.window.Looping.engineStarted, false);
+  env.chrome.runtime.id = 'test-extension-id';
+  env.load('src/content.js');
+  await waitFor(() => env.window.Looping.engineStarted === true, 'new engine started', 3000);
+});

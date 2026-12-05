@@ -40,8 +40,12 @@ export function createChrome({ tabId = 1 } = {}) {
   const chrome = {
     storage: {
       local: {
-        get: async (keys) => pick(keys),
+        get: async (keys) => {
+          if (chrome.runtime.id === undefined) throw new Error('Extension context invalidated.');
+          return pick(keys);
+        },
         set: async (obj) => {
+          if (chrome.runtime.id === undefined) throw new Error('Extension context invalidated.');
           for (const [k, v] of Object.entries(obj)) data[k] = clone(v);
         },
         remove: async (keys) => {
@@ -50,14 +54,23 @@ export function createChrome({ tabId = 1 } = {}) {
       },
     },
     runtime: {
+      id: 'test-extension-id',
       sendMessage: async (msg) => {
+        if (chrome.runtime.id === undefined) throw new Error('Extension context invalidated.');
         sent.push(msg);
         return msg.type === 'looping/whoami' ? { tabId } : { ok: true };
       },
-      onMessage: { addListener: (fn) => messageListeners.push(fn) },
+      onMessage: {
+        addListener: (fn) => messageListeners.push(fn),
+        removeListener: (fn) => {
+          const i = messageListeners.indexOf(fn);
+          if (i >= 0) messageListeners.splice(i, 1);
+        },
+      },
     },
   };
-  return { chrome, data, sent, messageListeners };
+  const invalidate = () => { chrome.runtime.id = undefined; };
+  return { chrome, data, sent, messageListeners, invalidate };
 }
 
 export const settle = (ms = 15) => new Promise((r) => setTimeout(r, ms));

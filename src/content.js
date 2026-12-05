@@ -27,15 +27,70 @@
   let lastSig = '';
   let reloadedDuringNewChat = false;
   let lastTyped = '';
+  let retired = false;
+  let overlay = null;
+  const timers = [];
+  let onMessageListener = null;
 
-  new MutationObserver((records) => {
+  const observer = new MutationObserver((records) => {
     for (const r of records) {
       const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
       if (t && t.closest && t.closest('#' + A.OVERLAY_ID)) continue;
       lastMutationAt = Date.now();
       return;
     }
-  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  });
+  observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+
+  // --------------------------------------------------- extension reload guard
+  //
+  // When the extension is reloaded, updated or disabled, this script keeps
+  // running in every open page but can no longer reach chrome.*: "Extension
+  // context invalidated". Its timers would then fail and log once a second
+  // for as long as the tab lives, and its status pill would stay on screen
+  // doing nothing. The replacement script is injected into new loads only, so
+  // an orphan must retire itself rather than wait to be cleaned up.
+
+  const isInvalidated = (e) => /Extension context invalidated/i.test(e && e.message ? e.message : String(e || ''));
+
+  function contextAlive() {
+    try {
+      return Boolean(chrome.runtime && chrome.runtime.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Stops everything this script started. Safe to call more than once.
+  function retire(reason) {
+    if (retired) return;
+    retired = true;
+    timers.splice(0).forEach(clearInterval);
+    observer.disconnect();
+    try {
+      if (onMessageListener && chrome.runtime && chrome.runtime.onMessage) chrome.runtime.onMessage.removeListener(onMessageListener);
+    } catch (_) {
+      /* the API is already gone, which is why we are here */
+    }
+    if (overlay) overlay.host.remove();
+    overlay = null;
+    L.engineStarted = false;
+    console.info(`Looping: this page's script was retired (${reason}). Reload the page to start it again.`);
+  }
+
+  // Runs one periodic job, retiring instead of reporting when the extension is gone.
+  function guarded(job, label) {
+    return async () => {
+      if (retired) return;
+      if (!contextAlive()) return retire('extension reloaded');
+      try {
+        await job();
+      } catch (e) {
+        if (isInvalidated(e) || !contextAlive()) return retire('extension reloaded');
+        console.warn(`Looping: ${label} failed`, e);
+      }
+    };
+  }
 
   // ---------------------------------------------------------------- storage
 
@@ -64,8 +119,14 @@
     return next;
   }
 
-  const badge = (kind) =>
-    chrome.runtime.sendMessage({ type: 'looping/badge', kind }).catch(() => undefined);
+  const badge = (kind) => {
+    if (retired || !contextAlive()) return Promise.resolve();
+    try {
+      return chrome.runtime.sendMessage({ type: 'looping/badge', kind }).catch(() => undefined);
+    } catch (_) {
+      return Promise.resolve();
+    }
+  };
 
   // ----------------------------------------------------------------- engine
 
@@ -313,10 +374,11 @@
       }
       await trySend(run, cfg, 'auto');
     } catch (e) {
-      console.warn('Looping: tick failed', e);
+      if (isInvalidated(e) || !contextAlive()) retire('extension reloaded');
+      else console.warn('Looping: tick failed', e);
     } finally {
       ticking = false;
-      render();
+      if (!retired) render();
     }
   }
 
@@ -418,7 +480,8 @@
     'looping/newSession': (msg) => exclusive(() => newSession(msg)),
   };
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  onMessageListener = (msg, _sender, sendResponse) => {
+    if (retired) return false;
     const handler = msg && handlers[msg.type];
     if (!handler) return false;
     handler(msg).then(
@@ -426,14 +489,14 @@
       (e) => sendResponse({ ok: false, error: e.message || String(e) }),
     );
     return true;
-  });
+  };
+  chrome.runtime.onMessage.addListener(onMessageListener);
 
   // ---------------------------------------------------------------- overlay
 
-  let overlay = null;
-
   function ensureOverlay() {
     if (overlay) return overlay;
+    if (retired) return null;
     const host = document.createElement('div');
     host.id = A.OVERLAY_ID;
     host.style.cssText = 'all:initial;position:fixed;right:12px;bottom:12px;z-index:2147483647;';
@@ -495,6 +558,7 @@
       }
       const cfg = await loadCfg();
       const o = ensureOverlay();
+      if (!o) return;
       o.host.style.display = '';
       const text = describe(run, cfg);
       const sig = `${run.status}|${text}`;
@@ -505,7 +569,8 @@
       o.dot.className = `dot ${run.status}`;
       o.btn.style.display = run.running ? '' : 'none';
     } catch (e) {
-      console.warn('Looping: render failed', e);
+      if (isInvalidated(e) || !contextAlive()) retire('extension reloaded');
+      else console.warn('Looping: render failed', e);
     }
   }
 
@@ -516,8 +581,9 @@
       try {
         const res = await chrome.runtime.sendMessage({ type: 'looping/whoami' });
         if (res && res.tabId !== null && res.tabId !== undefined) return res.tabId;
-      } catch (_) {
-        /* service worker waking up */
+      } catch (e) {
+        if (isInvalidated(e)) return null;
+        /* otherwise the service worker is just waking up */
       }
       await A.sleep(400);
     }
@@ -527,7 +593,7 @@
   async function boot() {
     tabId = await resolveTabId();
     if (tabId === null) {
-      L.engineStarted = false;
+      retire(contextAlive() ? 'tab id unavailable' : 'extension reloaded');
       return;
     }
     const run = await loadRun();
@@ -536,10 +602,9 @@
       busyAt = Date.now();
       badge('running');
     }
-    setInterval(tick, TICK_MS);
-    setInterval(render, 500);
+    timers.push(setInterval(guarded(tick, 'tick'), TICK_MS), setInterval(guarded(render, 'render'), 500));
     tick();
   }
 
-  boot();
+  boot().catch((e) => (isInvalidated(e) || !contextAlive() ? retire('extension reloaded') : console.warn('Looping: start failed', e)));
 })(globalThis);

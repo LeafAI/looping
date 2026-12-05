@@ -510,3 +510,68 @@ test('a new chat that is ready but immediately full again is retried a few times
   assert.ok(run.sessions <= 6, `bounded (sessions=${run.sessions})`);
   assert.equal(page.userMessages().length, 0, 'nothing was accepted by the page');
 });
+
+// The structure of the live ChatGPT page when the context window is full: one
+// <aside role="status"> region contains the sidebar (with its own "New chat"
+// link) AND the notice with its "New chat" button, and no message element
+// matches the adapter's selectors.
+const LIVE_DOM = `
+  <aside role="status" aria-live="polite">
+    <nav id="sidebar"><a id="sidebarnew" href="/c/6b113968-2084-83ee-9615-991d95738c50" aria-label="New chat">New chat</a>
+      <a href="/c/other">Images</a><a href="/c/other2">Library</a></nav>
+    <section id="thread-area">
+      <div id="thread"><div class="turn">earlier</div></div>
+      <div id="notice"><h3>Context window full</h3>
+        <div>Start a new chat with an automatic summary of this conversation, or upgrade to continue here with more context available in every chat.</div>
+        <button id="noticenew" type="button">New chat</button><button type="button">Get Business</button></div>
+    </section>
+  </aside>
+  <form><textarea id="prompt-textarea"></textarea><button type="button" data-testid="send-button">Send</button></form>`;
+
+function installLiveChat(env) {
+  const { document, window } = env;
+  const page = { clicks: [], sent: [] };
+  const box = () => document.getElementById('prompt-textarea');
+  const clear = () => { document.getElementById('notice')?.remove(); document.getElementById('thread').replaceChildren(); };
+  document.getElementById('sidebarnew').addEventListener('click', (e) => { e.preventDefault(); page.clicks.push('sidebar'); window.history.pushState({}, '', '/'); clear(); });
+  document.getElementById('noticenew')?.addEventListener('click', () => { page.clicks.push('notice'); window.history.pushState({}, '', '/'); clear(); });
+  document.querySelector('[data-testid="send-button"]').addEventListener('click', () => {
+    page.sent.push(box().value); box().value = '';
+    const stop = document.createElement('button'); stop.setAttribute('data-testid', 'stop-button'); document.body.append(stop);
+  });
+  page.finishReply = () => document.querySelector('[data-testid="stop-button"]')?.remove();
+  return page;
+}
+
+test('the notice\'s button is chosen even when the sidebar sits in the same status region, and the first message goes to the NEW chat', async () => {
+  const env = createEnv({ body: LIVE_DOM, scripts: ENGINE_SCRIPTS, url: 'https://chatgpt.com/c/6b125bdf-b0a4-83ec-aab3-029e94c72a83' });
+  const page = installLiveChat(env);
+  await env.setCfg({ queue: [{ id: 'a', text: 'queued question' }], intervalSec: 5, maxRounds: 0, newSessionPrompt: 'handoff' });
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  await env.command('looping/start');
+  await driveFull(env, page, () => page.sent.length >= 2);
+  assert.deepEqual(page.clicks, ['notice'], 'only the notice button is used, never the sidebar link');
+  assert.equal(env.window.location.pathname, '/', 'the page really moved to a new chat before anything was sent');
+  assert.equal(page.sent[0], 'handoff', 'the first message goes into the new chat');
+  assert.ok(env.run().log.some((l) => /Clicked the new-chat button/.test(l.m)));
+  assert.ok(!env.run().log.some((l) => /already on an empty chat/.test(l.m)));
+});
+
+test('"Context window full" wording is recognised as a full chat', async () => {
+  const env = createEnv({ body: LIVE_DOM, scripts: ENGINE_SCRIPTS });
+  env.load('src/common.js', 'src/adapters.js');
+  const A = env.window.Looping.adapters;
+  const p = A.current();
+  assert.match(A.detectFull(p, '', p.composer()), /Context window full/);
+});
+
+test('when only the sidebar link exists (no notice button), it is used as the fallback', async () => {
+  const env = createEnv({ body: LIVE_DOM.replace(/<button id="noticenew"[^>]*>New chat<\/button>/, ''), scripts: ENGINE_SCRIPTS, url: 'https://chatgpt.com/c/6b125bdf-b0a4-83ec-aab3-029e94c72a83' });
+  const page = installLiveChat(env);
+  await env.setCfg({ queue: [{ id: 'a', text: 'queued question' }], intervalSec: 5, maxRounds: 0 });
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  await env.command('looping/start');
+  await driveFull(env, page, () => page.sent.length >= 1);
+  assert.deepEqual(page.clicks, ['sidebar']);
+  assert.equal(page.sent[0], 'queued question');
+});

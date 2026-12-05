@@ -221,18 +221,41 @@
 
   const labelOf = (n) => (n.getAttribute('aria-label') || n.innerText || '').replace(/\s+/g, ' ').trim();
 
-  // With `inNotice`, only buttons that sit next to a context-full message count.
+  const NOTICE_BOX_MAX = 700;
+
+  // The smallest ancestor that holds both this button and a context-full
+  // message, with the size of its text. Null when there is none nearby.
+  function noticeAround(button) {
+    let box = button.parentElement;
+    for (let depth = 0; box && depth < 8; depth++, box = box.parentElement) {
+      const text = (box.innerText || '').replace(/\s+/g, ' ');
+      if (text.length > NOTICE_BOX_MAX) return null;
+      if (FULL_PATTERNS.some((p) => p.test(text))) return { box, size: text.length };
+    }
+    return null;
+  }
+
+  // Of all the new-chat buttons, the one inside a context-full notice. A
+  // sidebar link can share a page-level region with the notice, so "has the
+  // notice somewhere around it" is not enough: the button whose own enclosing
+  // region is the smallest is the one that belongs to the notice.
+  function newChatInNotice(nodes) {
+    let best = null;
+    for (const n of nodes) {
+      const near = noticeAround(n);
+      if (near && (!best || near.size < best.size)) best = { node: n, size: near.size };
+    }
+    return best && best.node;
+  }
+
   function findNewChatByText(inNotice) {
-    const nodes = queryAll(['a', 'button', '[role="button"]']).filter((n) => isVisible(n) && !n.closest('#' + OVERLAY_ID));
-    return (
-      nodes.find((n) => {
+    const nodes = queryAll(['a', 'button', '[role="button"]'])
+      .filter((n) => isVisible(n) && !n.closest('#' + OVERLAY_ID))
+      .filter((n) => {
         const label = labelOf(n);
-        if (label.length >= 40 || !NEW_CHAT_TEXT.test(label)) return false;
-        if (!inNotice) return true;
-        const box = n.parentElement && n.parentElement.closest('[role="alert"], [role="status"], [aria-live], div');
-        return Boolean(box) && FULL_PATTERNS.some((p) => p.test((box.innerText || '').slice(0, 600)));
-      }) || null
-    );
+        return label.length < 40 && NEW_CHAT_TEXT.test(label);
+      });
+    return (inNotice ? newChatInNotice(nodes) : nodes[0]) || null;
   }
 
   // ---------------------------------------------------- context-full detection

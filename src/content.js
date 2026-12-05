@@ -11,9 +11,11 @@
   const DRAFT_RETRY_MS = 3000;
   const SEND_RETRY_MS = 3000;
   const MAX_FAILURES = 8;
+  const NEW_CHAT_SETTLE_MS = 1500;
   const NEW_CHAT_NAV_MS = 8000;
   const NEW_CHAT_TIMEOUT_MS = 25000;
   const MAX_LOG = 40;
+  const MAX_EMPTY_ROTATIONS = 3;
   const HEARTBEAT_MS = 10000;
 
   let tabId = null;
@@ -95,35 +97,42 @@
     );
   }
 
+  // A new chat is only "ready" when the old one is demonstrably gone: either
+  // the context-full notice has disappeared, or the URL moved to a chat that
+  // shows no notice. Counting message elements is not trusted on its own,
+  // because a site's markup can stop matching the adapter's selectors and an
+  // empty count would then wrongly look like a fresh chat.
+  function oldChatGone(run, cfg) {
+    if (!provider.composer()) return false;
+    if (provider.fullNotice(cfg.extraFullPatterns)) return false;
+    const moved = reloadedDuringNewChat || location.href !== run.newChatFromHref;
+    const hasMsgSel = provider.messageSelectors.length > 0;
+    const empty = hasMsgSel && provider.messageCount() === 0;
+    return moved || empty;
+  }
+
   async function stepNewChat(run, cfg) {
     const now = Date.now();
-    const hasMsgSel = provider.messageSelectors.length > 0;
-    const emptyChat = () => hasMsgSel && provider.messageCount() === 0 && provider.composer();
 
     if (!run.newChatAt) {
-      if (emptyChat()) return finishNewChat(run, cfg, 'already on an empty chat');
       let next = await patchRun(run, { newChatAt: now, newChatFromHref: location.href });
       const how = provider.startNewChat();
       if (how === 'navigate') {
         next = await patchRun(next, { newChatNavTried: true }, 'No new-chat button found, navigating');
         location.href = provider.newChatUrl();
+      } else {
+        next = await patchRun(next, {}, 'Clicked the new-chat button');
       }
       return next;
     }
 
-    const moved = reloadedDuringNewChat || location.href !== run.newChatFromHref;
-    if ((moved || emptyChat()) && provider.composer()) {
-      if (!moved || !hasMsgSel || provider.messageCount() === 0 || now - run.newChatAt > 4000) {
-        return finishNewChat(run, cfg, 'new chat ready');
-      }
-    }
     const elapsed = now - run.newChatAt;
+    if (elapsed >= NEW_CHAT_SETTLE_MS && oldChatGone(run, cfg)) return finishNewChat(run, cfg, 'new chat ready');
     if (elapsed > NEW_CHAT_TIMEOUT_MS) return fail(run, 'Could not open a new chat (timed out)');
     if (elapsed > NEW_CHAT_NAV_MS && !run.newChatNavTried) {
       const target = provider.newChatUrl();
       const next = await patchRun(run, { newChatNavTried: true }, 'New chat did not open, navigating');
-      if (target === location.href) return finishNewChat(next, cfg, 'already at new-chat URL');
-      location.href = target;
+      if (target !== location.href) location.href = target;
       return next;
     }
     return run;
@@ -131,6 +140,9 @@
 
   async function finishNewChat(run, cfg, why) {
     reloadedDuringNewChat = false;
+    if (run.emptyRotations >= MAX_EMPTY_ROTATIONS) {
+      return fail({ ...run, emptyRotations: 0 }, 'The chat still looks full after several new chats; stopping. Check the site and restart.');
+    }
     const ids = L.sessionPatch(run, L.extractSessionId(location.href, cfg.sessionIdPattern), { newChat: true });
     busyAt = Date.now() - cfg.intervalSec * 1000;
     holdUntil = Date.now() + 1500;
@@ -144,6 +156,7 @@
         newChatNavTried: false,
         sessionRounds: 0,
         sessions: run.sessions + 1,
+        emptyRotations: run.sessionRounds === 0 ? (run.emptyRotations || 0) + 1 : 0,
         preambleDue: Boolean(cfg.newSessionPrompt.trim()),
         failures: 0,
         sawGenerating: false,

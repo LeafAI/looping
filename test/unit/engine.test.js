@@ -412,3 +412,101 @@ test('reset makes lastSession point at the current chat again', async () => {
   await env.command('looping/reset');
   assert.equal(env.run().lastSessionId, ID_B);
 });
+
+// A ChatGPT page whose message elements do not match the adapter's message
+// selectors (as happened on the real site), with the site's own "Start new
+// chat" button in the context-full notice.
+const UNKNOWN_DOM = `
+  <main id="thread"><div class="turn">earlier question</div><div class="turn">earlier answer</div></main>
+  <div id="banner" role="alert">You've reached the maximum length for this conversation, but you can keep talking by starting a new chat.
+    <button id="startnew">Start new chat</button></div>
+  <form><textarea id="prompt-textarea"></textarea><button type="button" data-testid="send-button">Send</button></form>`;
+
+function installFullChat(env, { startNewWorks = true } = {}) {
+  const { document, window } = env;
+  const page = { clicks: [], sent: [] };
+  const box = () => document.getElementById('prompt-textarea');
+  document.querySelector('[data-testid="send-button"]').addEventListener('click', () => {
+    page.sent.push(box().value);
+    box().value = '';
+    const turn = document.createElement('div');
+    turn.className = 'turn';
+    turn.textContent = 'sent';
+    document.getElementById('thread').append(turn);
+    const stop = document.createElement('button');
+    stop.setAttribute('data-testid', 'stop-button');
+    document.body.append(stop);
+  });
+  document.getElementById('startnew').addEventListener('click', () => {
+    page.clicks.push('startnew');
+    if (!startNewWorks) return;
+    window.history.pushState({}, '', '/');
+    document.getElementById('thread').replaceChildren();
+    document.getElementById('banner')?.remove();
+  });
+  page.finishReply = () => document.querySelector('[data-testid="stop-button"]')?.remove();
+  return page;
+}
+
+async function driveFull(env, page, pred, max = 80) {
+  for (let i = 0; i < max; i++) {
+    if (pred(env.run())) return env.run();
+    if (document_has_stop(env)) {
+      env.advance(1000);
+      await env.tick();
+      page.finishReply();
+    }
+    env.advance(1000);
+    await env.tick();
+  }
+  throw new Error(`condition not met; run=${JSON.stringify(env.run())}`);
+}
+const document_has_stop = (env) => env.document.querySelector('[data-testid="stop-button"]') !== null;
+
+test('a full chat whose messages the selectors cannot see is NOT mistaken for an empty chat: the Start new chat button is clicked', async () => {
+  const env = createEnv({ body: UNKNOWN_DOM, scripts: ENGINE_SCRIPTS, url: 'https://chatgpt.com/c/11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  const page = installFullChat(env);
+  await env.setCfg({ queue: [{ id: 'a', text: 'next question' }], intervalSec: 5, maxRounds: 0, newSessionPrompt: 'handoff' });
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  await env.command('looping/start');
+  await driveFull(env, page, (r) => r.sessions >= 2 && page.sent.length >= 2);
+  assert.deepEqual(page.clicks, ['startnew'], 'the notice\'s own button is clicked exactly once');
+  assert.equal(page.sent[0], 'handoff', 'the handoff is the first message of the new chat');
+  assert.equal(page.sent[1], 'next question');
+  assert.ok(!env.run().log.some((l) => /already on an empty chat/.test(l.m)), 'no false "empty chat" shortcut');
+  assert.equal(env.window.location.pathname, '/');
+});
+
+test('while the context-full notice is still showing, the new chat is not declared ready', async () => {
+  const env = createEnv({ body: UNKNOWN_DOM, scripts: ENGINE_SCRIPTS, url: 'https://chatgpt.com/c/11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  const page = installFullChat(env, { startNewWorks: false });
+  await env.setCfg({ queue: [{ id: 'a', text: 'next question' }], intervalSec: 5, maxRounds: 0, newSessionPrompt: 'handoff' });
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  await env.command('looping/start');
+  await driveFull(env, page, (r) => !r.running, 60);
+  assert.equal(env.run().status, 'error');
+  assert.match(env.run().message, /Could not open a new chat/);
+  assert.deepEqual(page.sent, [], 'nothing is sent into the full chat');
+});
+
+test('a new chat that is ready but immediately full again is retried a few times, then reported', async () => {
+  const env = createEnv({ body: CHAT_BODY, scripts: ENGINE_SCRIPTS });
+  const page = installChatPage(env);
+  await env.setCfg({ queue: [{ id: 'a', text: 'q' }], intervalSec: 5, maxRounds: 0, newSessionPrompt: 'handoff' });
+  // The notice vanishes (so the chat looks ready) and the page then refuses
+  // every message with a fresh notice, as a site that keeps rejecting us would.
+  page.accept = false;
+  const notice = () => {
+    env.document.getElementById('notice')?.remove();
+    page.showNotice('You\'ve reached the maximum length for this conversation.');
+  };
+  env.document.querySelector('[data-testid="send-button"]').addEventListener('click', () => setTimeout(notice, 0));
+  await waitFor(() => env.intervals.length >= 2, 'boot');
+  notice();
+  await env.command('looping/start');
+  await drive(env, page, (r) => !r.running, 400);
+  const run = env.run();
+  assert.equal(run.status, 'error');
+  assert.ok(run.sessions <= 6, `bounded (sessions=${run.sessions})`);
+  assert.equal(page.userMessages().length, 0, 'nothing was accepted by the page');
+});

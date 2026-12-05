@@ -29,6 +29,7 @@
     lastSessionId: '',
     lastTickAt: null,
     sessionRounds: 0,
+    emptyRotations: 0,
     sessions: 1,
     nextAt: null,
     sentAt: null,

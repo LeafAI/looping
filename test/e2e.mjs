@@ -126,6 +126,8 @@ try {
   check(final.sessions >= 2, `opened new chat session(s) when context full (sessions=${final.sessions})`);
   check(final.log.some((l) => /context full/.test(l.m)), 'context-full detected from page notice');
   check(final.log.some((l) => /new-session prompt/.test(l.m)), 'new-session prompt sent in fresh chat');
+  check(final.log.some((l) => /Clicked the new-chat button/.test(l.m)), 'the notice\'s Start new chat button was clicked');
+  check(!final.log.some((l) => /already on an empty chat/.test(l.m)), 'a full chat was never mistaken for an empty one');
   check(final.sessionId === pageId && Boolean(pageId), `session id taken from the URL (${final.sessionId})`);
   check(UUID.test(final.lastSessionId) && final.lastSessionId !== final.sessionId, `last session id is the previous chat (${final.lastSessionId})`);
   check(sent.every((t) => !/\{\{/.test(t)), 'no unreplaced {{variables}} reach the chat');

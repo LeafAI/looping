@@ -65,7 +65,7 @@
     'button[aria-label*="终止"]',
   ];
 
-  const NEW_CHAT_TEXT = /^(new chat|new conversation|start new chat|新对话|新建对话|开启新对话|新会话|新建会话)$/i;
+  const NEW_CHAT_TEXT = /^(start (a )?new (chat|conversation)|new (chat|conversation)|开始新(的)?(对话|会话)|新对话|新建对话|开启新对话|新会话|新建会话)$/i;
 
   // Selectors drift as sites ship UI changes; everything site-specific lives
   // in this table so it is the only thing to patch.
@@ -191,7 +191,7 @@
   // Binds a provider definition to concrete DOM queries.
   function bind(def) {
     const stopSelectors = def.stop.concat(COMMON_STOP);
-    return {
+    const bound = {
       id: def.id,
       name: def.name,
       activity: def.activity,
@@ -205,21 +205,32 @@
       stopButton: () => firstVisible(stopSelectors),
       messageCount: () => queryAll(def.messages).length,
       newChatUrl: () => new URL(def.newChatUrl, location.origin).href,
+      // The button inside the context-full notice is tried first: it is the one
+      // the site itself offers for this situation, and it keeps working when the
+      // sidebar link's markup changes.
       startNewChat: () => {
-        const el = firstVisible(def.newChat) || findNewChatByText();
+        const el = findNewChatByText(true) || firstVisible(def.newChat) || findNewChatByText(false);
         if (!el) return 'navigate';
         el.click();
         return 'clicked';
       },
+      fullNotice: (extraText) => detectFull(bound, extraText, firstVisible(def.composer || [])),
     };
+    return bound;
   }
 
-  function findNewChatByText() {
-    const nodes = queryAll(['a', 'button', '[role="button"]']).filter(isVisible);
+  const labelOf = (n) => (n.getAttribute('aria-label') || n.innerText || '').replace(/\s+/g, ' ').trim();
+
+  // With `inNotice`, only buttons that sit next to a context-full message count.
+  function findNewChatByText(inNotice) {
+    const nodes = queryAll(['a', 'button', '[role="button"]']).filter((n) => isVisible(n) && !n.closest('#' + OVERLAY_ID));
     return (
       nodes.find((n) => {
-        const label = (n.getAttribute('aria-label') || n.innerText || '').trim();
-        return label.length < 30 && NEW_CHAT_TEXT.test(label);
+        const label = labelOf(n);
+        if (label.length >= 40 || !NEW_CHAT_TEXT.test(label)) return false;
+        if (!inNotice) return true;
+        const box = n.parentElement && n.parentElement.closest('[role="alert"], [role="status"], [aria-live], div');
+        return Boolean(box) && FULL_PATTERNS.some((p) => p.test((box.innerText || '').slice(0, 600)));
       }) || null
     );
   }

@@ -22,7 +22,8 @@
   <a href="?" id="newlink">/new chat</a>
 </div>
 <div id="log"></div>
-<div id="notice" role="alert">You've reached the maximum length for this conversation. Start a new chat to continue.</div>
+<div id="notice" role="alert">You've reached the maximum length for this conversation, but you can keep talking by starting a new chat.
+  <button type="button" id="startnew">Start new chat</button></div>
 <form id="form">
   <textarea id="prompt" rows="2" placeholder="Message the mock bot"></textarea>
   <button type="submit" id="send" aria-label="Send message">Send</button>
@@ -41,6 +42,9 @@
   const stop = document.getElementById('stop');
   const notice = document.getElementById('notice');
   let busy = false, count = 0;
+  // Like the real site, the notice carries its own "Start new chat" button.
+  // Clicking it leaves for a fresh chat at /new instead of reloading.
+  document.getElementById('startnew').addEventListener('click', () => { location.href = '/new' + location.search; });
 
   function add(cls, text) {
     const d = document.createElement('div');

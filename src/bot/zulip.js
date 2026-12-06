@@ -90,6 +90,31 @@
       sendChannel: (channel, topic, content) =>
         call('POST', '/messages', { type: 'stream', to: channel, topic, content }),
 
+      // Uploads one file and returns the URL Zulip stored it under. The file
+      // goes in a multipart body, so the form Content-Type header (with its
+      // boundary) is left for fetch to set.
+      uploadFile: async (bytes, filename, mimeType) => {
+        const form = new FormData();
+        form.append('file', new Blob([bytes], { type: mimeType }), filename);
+        let res;
+        try {
+          res = await doFetch(`${base}/user_uploads`, { method: 'POST', headers: { Authorization: auth }, body: form });
+        } catch (e) {
+          throw new ZulipError(`Cannot reach the Zulip server: ${e && e.message ? e.message : e}`, { code: 'NETWORK' });
+        }
+        let body = null;
+        try {
+          body = await res.json();
+        } catch (_) {
+          /* non-JSON error page */
+        }
+        if (res.ok && body && body.result === 'success') return { url: body.url || body.uri, filename: body.filename || filename };
+        throw new ZulipError((body && body.msg) || `Zulip returned HTTP ${res.status} for the upload`, {
+          code: body && body.code ? body.code : res.status === 413 ? 'FILE_TOO_LARGE' : 'HTTP_ERROR',
+          status: res.status,
+        });
+      },
+
       subscriptions: () => call('GET', '/users/me/subscriptions'),
 
       deleteQueue: (queueId) => call('DELETE', '/events', { queue_id: queueId }),

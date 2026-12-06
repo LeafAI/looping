@@ -4,6 +4,7 @@ importScripts(
   'common.js',
   'queue.js',
   'sites.js',
+  'snapshot.js',
   'bot/config.js',
   'bot/zulip.js',
   'bot/parse.js',

@@ -113,3 +113,20 @@ test('unknown and empty input produce helpful errors', () => {
 test('CRLF line endings are normalised', () => {
   assert.deepEqual(parse('replace\r\na\r\n---\r\nb').texts, ['a', 'b']);
 });
+
+test('snap parses with no selector, a selector, and the last-match form', () => {
+  const plainSnap = parse('snap');
+  assert.deepEqual([plainSnap.ok, plainSnap.type, plainSnap.selector, plainSnap.last], [true, 'snap', '', false]);
+  assert.equal(parse('screenshot').type, 'snap');
+  assert.equal(parse('shot').type, 'snap');
+  const sel = parse('snap div.message > p:first-child');
+  assert.deepEqual([sel.selector, sel.last], ['div.message > p:first-child', false]);
+  const last = parse('snap last [data-message-author-role="assistant"]');
+  assert.deepEqual([last.selector, last.last], ['[data-message-author-role="assistant"]', true]);
+  assert.equal(parse('@work snap #prompt-textarea').tab, 'work');
+  assert.equal(parse('SNAP LAST .x').last, true);
+});
+
+test('snap rejects a selector that is too long', () => {
+  assert.match(parse('snap ' + 'a'.repeat(300)).error, /too long.*Usage: snap/);
+});

@@ -12,7 +12,7 @@
   const name = (t) => `**${t.label}**`;
   const snippet = (text) => F.safeInline(text, 100);
 
-  function createHandlers({ registry, store, pingWaitMs = ALIVE_WAIT_MS, wait = sleep }) {
+  function createHandlers({ registry, store, pingWaitMs = ALIVE_WAIT_MS, wait = sleep, snapshots }) {
     async function listTabs() {
       return registry.list();
     }
@@ -111,6 +111,18 @@
       return `${lead}${wasRunning ? ' It is no longer running; send `start` to resume.' : ''}`;
     }
 
+    // Needs the opt-in, a way to upload, and the tab to come to the front.
+    async function snap(command, tab) {
+      if (!snapshots || !(await snapshots.enabled())) {
+        return 'Snapshots are switched off. Tick "Allow snapshots" in the Zulip bot settings to use them. A snapshot can show everything visible in the tab, so it is opt-in.';
+      }
+      const shot = await registry.snapshot(tab.tabId, { selector: command.selector, last: command.last });
+      const upload = await snapshots.upload(shot);
+      const what = command.selector ? `\`${F.safeInline(command.selector, 80)}\`${shot.matches > 1 ? ` (${command.last ? 'last' : 'first'} of ${shot.matches} matches)` : ''}` : 'the visible area';
+      const partial = command.selector && shot.fraction && shot.fraction < 0.98 ? ` Only ${Math.round(shot.fraction * 100)}% of the element is on screen.` : '';
+      return `Snapshot of ${what} in ${name(tab)} (${shot.width}×${shot.height}). The tab is now in front.${partial}\n[${upload.filename}](${upload.url})`;
+    }
+
     async function newSession(command, tab) {
       const res = await registry.send(tab.tabId, { type: 'looping/newSession', clean: command.clean, texts: command.texts });
       if (command.clean && command.texts.length) return `Started a new session in ${name(tab)} with a clean queue of ${command.texts.length} message(s).`;
@@ -166,6 +178,7 @@
       if (QUEUE_COMMANDS[command.type]) return queueCommand(command, tab);
       if (command.type === 'refresh') return refresh(tab);
       if (command.type === 'newsession') return newSession(command, tab);
+      if (command.type === 'snap') return snap(command, tab);
       if (CONTROL[command.type]) return CONTROL[command.type](tab);
       return `Unsupported command "${command.type}".`;
     }

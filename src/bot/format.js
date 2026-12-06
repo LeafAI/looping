@@ -113,6 +113,7 @@
     '**Control**',
     '- `start` · `stop` · `send` (send the next message now) · `newchat` · `reset` (zero the counters)',
     '- `refresh` — reload the tab (for a hung page) and keep looping',
+    '- `snap` — bring the tab to the front and post a screenshot of what is visible; `snap <css selector>` crops to one element (`snap last <selector>` takes the last match). Needs "Allow snapshots" in the settings',
     '- `newsession [clean]` — fresh chat in the same tab; with `clean` the queue is replaced by the messages that follow (same `---` format; none = empty queue)',
     '- `set <interval|rounds|persession|cycle|newchat|label> <value>`',
     '',

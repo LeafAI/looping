@@ -92,7 +92,7 @@ async function ping() {
 async function inject() {
   await chrome.scripting.executeScript({
     target: { tabId },
-    files: ['src/common.js', 'src/queue.js', 'src/adapters.js', 'src/content.js'],
+    files: ['src/common.js', 'src/queue.js', 'src/snapshot.js', 'src/adapters.js', 'src/content.js'],
   });
   for (let i = 0; i < 20; i++) {
     const res = await ping();
@@ -136,6 +136,20 @@ function renderSessionIds() {
   $('idLast').textContent = run.lastSessionId || '–';
   $('idCurrent').title = run.sessionId;
   $('idLast').title = run.lastSessionId;
+}
+
+// The popup is opened by a click, which is what grants "activeTab", so a
+// snapshot of the tab the user is looking at needs no extra permission.
+async function downloadSnapshot() {
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = `looping-snapshot-${stamp}.png`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  showToast('Snapshot saved to your downloads.');
 }
 
 function renderLog() {
@@ -321,6 +335,7 @@ function bindCommands() {
     }
     send('looping/reset').catch(() => undefined);
   });
+  $('btnSnap').addEventListener('click', () => downloadSnapshot().catch((e) => showToast(e.message || String(e))));
   $('btnBot').addEventListener('click', () => chrome.runtime.openOptionsPage());
   $('btnDefaults').addEventListener('click', async () => {
     await flushSave();

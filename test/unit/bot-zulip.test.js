@@ -115,3 +115,39 @@ test('only authentication failures are fatal', () => {
   assert.equal(B.isFatalZulipError(new E('x', { code: 'BAD_EVENT_QUEUE_ID', status: 400 })), false);
   assert.equal(B.isFatalZulipError(new Error('plain')), false);
 });
+
+test('uploadFile posts a multipart body with the file and returns its URL', async () => {
+  let captured;
+  const impl = async (url, init) => {
+    captured = { url: String(url), init };
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ result: 'success', url: '/user_uploads/2/ab/shot.png', filename: 'shot.png' }) };
+  };
+  const out = await client(impl).uploadFile(new Uint8Array([137, 80, 78, 71]), 'shot.png', 'image/png');
+  assert.deepEqual({ ...out }, { url: '/user_uploads/2/ab/shot.png', filename: 'shot.png' });
+  assert.equal(captured.url, 'https://z.example.com/api/v1/user_uploads');
+  assert.equal(captured.init.method, 'POST');
+  assert.ok(captured.init.body instanceof FormData);
+  const file = captured.init.body.get('file');
+  assert.equal(file.name, 'shot.png');
+  assert.equal(file.type, 'image/png');
+  assert.equal(file.size, 4);
+  assert.equal(captured.init.headers['Content-Type'], undefined, 'fetch must set the multipart boundary itself');
+  assert.match(captured.init.headers.Authorization, /^Basic /);
+});
+
+test('uploadFile falls back to the legacy uri field and the given filename', async () => {
+  const impl = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ result: 'success', uri: '/user_uploads/old.png' }) });
+  const out = await client(impl).uploadFile(new Uint8Array(1), 'mine.png', 'image/png');
+  assert.deepEqual({ ...out }, { url: '/user_uploads/old.png', filename: 'mine.png' });
+});
+
+test('uploadFile reports a too-large file, a rejected upload, a non-JSON error and a network failure', async () => {
+  const big = async () => ({ ok: false, status: 413, headers: { get: () => null }, json: async () => { throw new Error('html'); } });
+  await assert.rejects(client(big).uploadFile(new Uint8Array(1), 'a.png', 'image/png'), (e) => e.code === 'FILE_TOO_LARGE' && e.status === 413);
+  const rej = async () => ({ ok: false, status: 400, headers: { get: () => null }, json: async () => ({ result: 'error', code: 'BAD_REQUEST', msg: 'File is larger than the limit' }) });
+  await assert.rejects(client(rej).uploadFile(new Uint8Array(1), 'a.png', 'image/png'), /larger than the limit/);
+  const html = async () => ({ ok: false, status: 502, headers: { get: () => null }, json: async () => { throw new Error('x'); } });
+  await assert.rejects(client(html).uploadFile(new Uint8Array(1), 'a.png', 'image/png'), (e) => e.code === 'HTTP_ERROR' && /502/.test(e.message));
+  const net = async () => { throw new TypeError('fetch failed'); };
+  await assert.rejects(client(net).uploadFile(new Uint8Array(1), 'a.png', 'image/png'), (e) => e.code === 'NETWORK');
+});

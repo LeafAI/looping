@@ -11,6 +11,8 @@ export async function startMockZulip({ email = 'bot@zulip.test', apiKey = 'test-
     waiters: [],
     requests: [],
     expireNext: false,
+    uploads: [],
+    maxUpload: 0,
   };
   const botUserId = 99;
 
@@ -78,6 +80,25 @@ export async function startMockZulip({ email = 'bot@zulip.test', apiKey = 'test-
       return json(res, 200, { result: 'success', msg: '', events: events.length ? events : [{ id: state.nextEvent++, type: 'heartbeat' }], queue_id: q.id });
     }
 
+    if (url.pathname === '/api/v1/user_uploads' && req.method === 'POST') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const raw = Buffer.concat(chunks);
+      const type = String(req.headers['content-type'] || '');
+      const boundary = /boundary=(.+)$/.exec(type)?.[1];
+      if (!boundary) return err(res, 400, 'BAD_REQUEST', 'Expected a multipart upload');
+      const marker = Buffer.from(`--${boundary}`);
+      const start = raw.indexOf(Buffer.from('\r\n\r\n'), raw.indexOf(marker)) + 4;
+      const end = raw.lastIndexOf(Buffer.from(`\r\n--${boundary}`));
+      const head = raw.subarray(raw.indexOf(marker), start).toString('latin1');
+      const filename = /filename="([^"]+)"/.exec(head)?.[1] || 'file';
+      const file = raw.subarray(start, end);
+      if (state.maxUpload && file.length > state.maxUpload) return err(res, 413, 'BAD_REQUEST', 'File is larger than the limit');
+      const id = state.uploads.length;
+      state.uploads.push({ filename, bytes: file, contentType: /Content-Type: ([^\r\n]+)/i.exec(head)?.[1] });
+      return json(res, 200, { result: 'success', msg: '', url: `/user_uploads/2/aa/${id}/${filename}`, uri: `/user_uploads/2/aa/${id}/${filename}`, filename });
+    }
+
     if (url.pathname === '/api/v1/messages' && req.method === 'POST') {
       const body = await readBody(req);
       const message = {
@@ -99,6 +120,8 @@ export async function startMockZulip({ email = 'bot@zulip.test', apiKey = 'test-
     email,
     apiKey,
     messages: state.messages,
+    uploads: state.uploads,
+    setMaxUpload: (n) => { state.maxUpload = n; },
     requests: state.requests,
     // A human types into the command topic.
     say(channel, topic, content, from = { id: 7, email: 'me@zulip.test' }) {

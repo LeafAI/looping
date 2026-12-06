@@ -119,7 +119,13 @@
       if (!B.isReady(cfg)) return writeState({ running: false, error: cfg.enabled ? B.validateBotConfig(cfg).join(' ') : '' });
       registry.setHangAfter(cfg.hangAfterSec);
       const client = makeClient(cfg);
-      const handlers = makeHandlers({ registry, store });
+      // The flag is read from storage on every use, so un-ticking "Allow
+      // snapshots" takes effect on the very next command.
+      const snapshots = {
+        enabled: async () => (await readConfig()).allowSnapshots,
+        upload: (shot) => client.uploadFile(shot.bytes, L.snapshot.fileName(cfg.commandTopic, '', now()), shot.type),
+      };
+      const handlers = makeHandlers({ registry, store, snapshots });
       let state = await readState();
       let attempt = 0;
       let announced = false;

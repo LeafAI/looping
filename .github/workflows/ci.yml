@@ -26,6 +26,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
           node test/e2e.mjs "$(command -v google-chrome-stable || command -v google-chrome)"
           node test/e2e-zulip.mjs "$(command -v google-chrome-stable || command -v google-chrome)"
+          node test/e2e-snap.mjs "$(command -v google-chrome-stable || command -v google-chrome)"
       - name: Manifest is valid and its files exist
         run: |
           node -e '

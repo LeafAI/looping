@@ -124,6 +124,67 @@
       return done;
     }
 
+    const PERMISSION_HELP = 'Snapshots need the extension to be allowed on all sites. Open the Zulip bot settings, tick "Allow snapshots", and approve the browser prompt.';
+
+    // Brings a tab to the front of its window and leaves it there; the user
+    // asked for the tab to be shown, not borrowed. Waits for the browser to
+    // report it active, then a short beat so the page has painted.
+    async function activate(tabId) {
+      const tab = await api.tabs.get(tabId);
+      await api.tabs.update(tabId, { active: true });
+      if (api.windows && api.windows.update) await api.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
+      for (let i = 0; i < 20; i++) {
+        const current = await api.tabs.get(tabId);
+        if (current.active) return current;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('The tab could not be brought to the front.');
+    }
+
+    // Captures the visible area of a tab, optionally cropped to one element.
+    // Returns { bytes, type, width, height, fraction?, matches? }.
+    async function snapshot(tabId, { selector, last } = {}) {
+      const tab = await activate(tabId);
+      await new Promise((r) => setTimeout(r, L.snapshot.SETTLE_MS));
+      let measured = { viewport: null, rect: null };
+      try {
+        measured = await send(tabId, { type: 'looping/snapshotRect', selector, last: Boolean(last) });
+      } catch (e) {
+        if (selector) throw e;
+        /* a plain view snapshot does not need the page to answer */
+      }
+      if (selector && !measured.rect) throw new Error(measured.reason || 'The element is not in the visible area.');
+      let dataUrl;
+      try {
+        dataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      } catch (e) {
+        const text = e && e.message ? e.message : String(e);
+        if (/<all_urls>|activeTab/.test(text)) throw new Error(PERMISSION_HELP);
+        if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(text)) throw new Error('Too many snapshots in a row. Wait a second and try again.');
+        throw new Error(`The browser could not capture the tab: ${text}`);
+      }
+      const image = L.snapshot.dataUrlToBytes(dataUrl);
+      if (!selector || !measured.viewport) return { ...image, ...(await dimensions(image)), matches: measured.matches };
+      return crop(image, measured);
+    }
+
+    async function dimensions(image) {
+      const bmp = await createImageBitmap(new Blob([image.bytes], { type: image.type }));
+      const size = { width: bmp.width, height: bmp.height };
+      if (bmp.close) bmp.close();
+      return size;
+    }
+
+    async function crop(image, measured) {
+      const bmp = await createImageBitmap(new Blob([image.bytes], { type: image.type }));
+      const box = L.snapshot.bitmapRect(measured.rect, measured.viewport, { width: bmp.width, height: bmp.height });
+      const canvas = new OffscreenCanvas(box.width, box.height);
+      canvas.getContext('2d').drawImage(bmp, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height);
+      if (bmp.close) bmp.close();
+      const blob = await canvas.convertToBlob({ type: 'image/png' });
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), type: 'image/png', width: box.width, height: box.height, fraction: measured.fraction, matches: measured.matches };
+    }
+
     // A tab id keys the queue, run state and notification baseline, so a
     // replacement tab must inherit all three or the loop would lose its queue.
     async function migrateState(oldId, newId, label) {
@@ -153,7 +214,7 @@
       return created.id;
     }
 
-    return { list, resolve, send, applyOffline, reload, replace, setHangAfter: (sec) => { list.hangAfterMs = sec * 1000; } };
+    return { list, resolve, send, applyOffline, reload, replace, activate, snapshot, setHangAfter: (sec) => { list.hangAfterMs = sec * 1000; } };
   }
 
   Object.assign(L.bot, { createTabRegistry, assignLabels });

@@ -234,3 +234,77 @@ test('a missing engine (not hung) on a refresh is reloaded, not replaced', async
   assert.deepEqual(calls, ['reload']);
   assert.match(out, /Looping did not start on the page/);
 });
+
+// ---- snapshots ----
+
+function snapSetup({ enabled = true, shot, uploadImpl, tabs } = {}) {
+  const calls = { snapshot: [], upload: [] };
+  const registry = {
+    list: async () => tabs || [mkTab(4, 'work')],
+    resolve: (list, ref) => { const hit = list.find((t) => t.label === String(ref)); return hit ? { tab: hit } : { error: `No tab "${ref}".` }; },
+    send: async () => ({ ok: true }),
+    snapshot: async (id, opts) => { calls.snapshot.push([id, opts]); return shot || { bytes: new Uint8Array([1, 2, 3]), type: 'image/png', width: 800, height: 600, matches: 0 }; },
+    setHangAfter: () => {},
+  };
+  const snapshots = {
+    enabled: async () => enabled,
+    upload: async (s) => { calls.upload.push(s); return uploadImpl ? uploadImpl(s) : { url: '/user_uploads/x/shot.png', filename: 'shot.png' }; },
+  };
+  const handlers = B.createHandlers({ registry, store: { getDefaultTab: async () => null, setDefaultTab: async () => {} }, pingWaitMs: 50, wait: async () => {}, snapshots });
+  return { handle: (t) => handlers.handle(B.parseCommand(t)), calls };
+}
+
+test('snap is refused with an explanation, and nothing is captured, while snapshots are off', async () => {
+  const s = snapSetup({ enabled: false });
+  const out = await s.handle('snap');
+  assert.match(out, /Snapshots are switched off/);
+  assert.match(out, /Allow snapshots/);
+  assert.deepEqual(s.calls.snapshot, [], 'the tab is not even brought to the front');
+  assert.deepEqual(s.calls.upload, []);
+});
+
+test('snap is refused when no snapshot capability is wired in at all', async () => {
+  const registry = { list: async () => [mkTab(4, 'work')], resolve: (l) => ({ tab: l[0] }), setHangAfter: () => {} };
+  const h = B.createHandlers({ registry, store: { getDefaultTab: async () => null, setDefaultTab: async () => {} } });
+  assert.match(await h.handle(B.parseCommand('snap')), /Snapshots are switched off/);
+});
+
+test('snap captures the visible area, uploads it and replies with a link and the tab state', async () => {
+  const s = snapSetup();
+  const out = await s.handle('snap');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls.snapshot[0][1])), { selector: '', last: false });
+  assert.equal(s.calls.upload.length, 1);
+  assert.match(out, /Snapshot of the visible area in \*\*work\*\* \(800×600\)\. The tab is now in front\./);
+  assert.match(out, /\[shot\.png\]\(\/user_uploads\/x\/shot\.png\)/);
+});
+
+test('snap with a selector describes the element, the match and a partial capture', async () => {
+  const s = snapSetup({ shot: { bytes: new Uint8Array(1), type: 'image/png', width: 300, height: 90, matches: 5, fraction: 0.4 } });
+  const out = await s.handle('snap last .msg > p');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls.snapshot[0][1])), { selector: '.msg > p', last: true });
+  assert.match(out, /Snapshot of `\.msg > p` \(last of 5 matches\) in \*\*work\*\* \(300×90\)/);
+  assert.match(out, /Only 40% of the element is on screen\./);
+});
+
+test('snap with one match and a fully visible element has no extra remarks', async () => {
+  const s = snapSetup({ shot: { bytes: new Uint8Array(1), type: 'image/png', width: 10, height: 10, matches: 1, fraction: 1 } });
+  const out = await s.handle('snap #prompt-textarea');
+  assert.doesNotMatch(out, /matches\)/);
+  assert.doesNotMatch(out, /Only \d+%/);
+});
+
+test('snap picks the tab with @label, and reports capture and upload failures to the bot', async () => {
+  const two = snapSetup({ tabs: [mkTab(4, 'work'), mkTab(5, 'play')] });
+  await two.handle('@play snap');
+  assert.equal(two.calls.snapshot[0][0], 5);
+  assert.match(await two.handle('snap'), /Several tabs are open/);
+
+  const failing = snapSetup({ uploadImpl: async () => { throw new Error('File is larger than the limit'); } });
+  await assert.rejects(failing.handle('snap'), /larger than the limit/);
+});
+
+test('a selector with backticks cannot break out of the reply formatting', async () => {
+  const s = snapSetup({ shot: { bytes: new Uint8Array(1), type: 'image/png', width: 1, height: 1, matches: 1, fraction: 1 } });
+  const out = await s.handle('snap a`b`c @**all**');
+  assert.doesNotMatch(out.split('\n')[0], /a`b`c/);
+});

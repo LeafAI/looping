@@ -47,7 +47,7 @@ function connect(wsUrl) {
   })));
 }
 
-export async function launch({ browser, chatHtml, mockOrigins = [] }) {
+export async function launch({ browser, chatHtml, mockOrigins = [], extraHostPerms = [], extraPerms = [] }) {
   const work = mkdtempSync(join(tmpdir(), 'looping-e2e-'));
   const extDir = join(work, 'ext');
   for (const p of ['manifest.json', 'src', 'popup', 'options', 'icons']) cpSync(join(root, p), join(extDir, p), { recursive: true });
@@ -56,7 +56,8 @@ export async function launch({ browser, chatHtml, mockOrigins = [] }) {
   // Test copy only: let the engine run on the local mock chat server, and
   // pre-grant the mock Zulip origin so no permission prompt blocks the test.
   manifest.content_scripts[0].matches.push('http://127.0.0.1/*');
-  manifest.host_permissions.push('http://127.0.0.1/*');
+  manifest.host_permissions.push('http://127.0.0.1/*', ...extraHostPerms);
+  manifest.permissions.push(...extraPerms);
   writeFileSync(join(extDir, 'manifest.json'), JSON.stringify(manifest));
   // The mock chat server is on 127.0.0.1, which sites.js would not recognise.
   const sitesPath = join(extDir, 'src/sites.js');

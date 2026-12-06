@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadLooping, BOT_FILES, plain, createChrome } from './helpers.js';
 
-const L = loadLooping(BOT_FILES);
+const L = loadLooping(BOT_FILES, { createImageBitmap: async () => ({ width: 1, height: 1, close() {} }), OffscreenCanvas: class { constructor(w, h) { this.w = w; this.h = h; } getContext() { return { drawImage() {} }; } async convertToBlob() { return new Blob([new Uint8Array([137, 80, 78, 71, 1, 2, 3])], { type: 'image/png' }); } } });
 const B = L.bot;
 
 test('assignLabels names tabs by site, numbering duplicates by tab id', () => {
@@ -200,4 +200,98 @@ test('a timeout is flagged as hung, a missing receiver is not', async () => {
   await assert.rejects(gone.registry.send(1, {}), (e) => e.unreachable && !e.hung);
   const slow = setup({ tabs: [], sendMessage: () => new Promise(() => {}) });
   await assert.rejects(slow.registry.send(1, {}, { timeoutMs: 10 }), (e) => e.unreachable && e.hung);
+});
+
+// ---- snapshots ----
+
+const PNG_1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+function snapSetup({ tabs = [{ id: 4, windowId: 7, active: false }], sendImpl, captureImpl } = {}) {
+  const state = { tabs: new Map(tabs.map((t) => [t.id, { ...t }])), updates: [], windowUpdates: [], captures: [], messages: [] };
+  const s = setup({ tabs: [] });
+  s.chromeApi.tabs.get = async (id) => ({ ...state.tabs.get(id) });
+  s.chromeApi.tabs.update = async (id, props) => {
+    state.updates.push([id, props]);
+    state.tabs.set(id, { ...state.tabs.get(id), ...props });
+  };
+  s.chromeApi.windows = { update: async (id, props) => { state.windowUpdates.push([id, props]); } };
+  s.chromeApi.tabs.sendMessage = async (id, msg) => {
+    state.messages.push([id, msg.type]);
+    return sendImpl ? sendImpl(id, msg) : { ok: true, viewport: { width: 1, height: 1, dpr: 1 }, rect: null, matches: 0 };
+  };
+  s.chromeApi.tabs.captureVisibleTab = async (windowId, opts) => {
+    state.captures.push([windowId, opts]);
+    return captureImpl ? captureImpl() : PNG_1x1;
+  };
+  return { ...s, state };
+}
+
+test('activate brings the tab and its window to the front and leaves them there', async () => {
+  const { registry, state } = snapSetup();
+  const tab = await registry.activate(4);
+  assert.equal(tab.active, true);
+  assert.deepEqual(plain(state.updates), [[4, { active: true }]], 'only activated; never switched back');
+  assert.deepEqual(plain(state.windowUpdates), [[7, { focused: true }]]);
+});
+
+test('activate waits until the browser reports the tab active, and fails if it never does', async () => {
+  const { registry, chromeApi } = snapSetup();
+  let calls = 0;
+  const get = chromeApi.tabs.get;
+  chromeApi.tabs.get = async (id) => { const t = await get(id); calls += 1; return calls < 4 ? { ...t, active: false } : { ...t, active: true }; };
+  assert.equal((await registry.activate(4)).active, true);
+  assert.ok(calls >= 3);
+
+  const stuck = snapSetup();
+  stuck.chromeApi.tabs.update = async () => {};
+  await assert.rejects(stuck.registry.activate(4), /could not be brought to the front/);
+});
+
+test('a plain snapshot activates the tab, captures it once and never switches back', async () => {
+  const { registry, state } = snapSetup();
+  const shot = await registry.snapshot(4, {});
+  assert.equal(shot.type, 'image/png');
+  assert.ok(shot.bytes.length > 20);
+  assert.equal(state.captures.length, 1);
+  assert.deepEqual(plain(state.captures[0]), [7, { format: 'png' }]);
+  assert.deepEqual(plain(state.updates), [[4, { active: true }]], 'the tab is left in front');
+  assert.equal(shot.width, 1);
+  assert.equal(shot.height, 1);
+});
+
+test('a plain snapshot still works when the page does not answer', async () => {
+  const { registry } = snapSetup({ sendImpl: async () => { throw new Error('Could not establish connection. Receiving end does not exist.'); } });
+  const shot = await registry.snapshot(4, {});
+  assert.equal(shot.type, 'image/png');
+});
+
+test('an element snapshot is cropped to the element and reports how much of it was visible', async () => {
+  const { registry, state } = snapSetup({
+    sendImpl: async () => ({ ok: true, viewport: { width: 1, height: 1, dpr: 1 }, rect: { x: 0, y: 0, width: 1, height: 1 }, fraction: 0.5, matches: 3 }),
+  });
+  const shot = await registry.snapshot(4, { selector: '.msg', last: true });
+  assert.equal(shot.fraction, 0.5);
+  assert.equal(shot.matches, 3);
+  assert.deepEqual([shot.width, shot.height], [1, 1]);
+  assert.deepEqual(plain(state.messages.find((m) => m[1] === 'looping/snapshotRect')), [4, 'looping/snapshotRect']);
+});
+
+test('an element snapshot reports why it could not be taken instead of capturing something else', async () => {
+  const offscreen = snapSetup({ sendImpl: async () => ({ ok: true, viewport: { width: 1, height: 1, dpr: 1 }, rect: null, reason: 'The element is outside the visible area.' }) });
+  await assert.rejects(offscreen.registry.snapshot(4, { selector: '.x' }), /outside the visible area/);
+  assert.equal(offscreen.state.captures.length, 0, 'nothing is captured');
+  const missing = snapSetup({ sendImpl: async () => { throw new Error('No element matches that selector on the page.'); } });
+  await assert.rejects(missing.registry.snapshot(4, { selector: '.x' }), /No element matches/);
+  assert.equal(missing.state.captures.length, 0);
+});
+
+test('capture failures are turned into instructions the user can act on', async () => {
+  const noPerm = snapSetup({ captureImpl: async () => { throw new Error("Either the '<all_urls>' or 'activeTab' permission is required."); } });
+  await assert.rejects(noPerm.registry.snapshot(4, {}), /Allow snapshots/);
+  const fast = snapSetup({ captureImpl: async () => { throw new Error('This request exceeds the MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND quota.'); } });
+  await assert.rejects(fast.registry.snapshot(4, {}), /Too many snapshots in a row/);
+  const other = snapSetup({ captureImpl: async () => { throw new Error('boom'); } });
+  await assert.rejects(other.registry.snapshot(4, {}), /could not capture the tab: boom/);
+  const odd = snapSetup({ captureImpl: async () => 'data:text/plain;base64,aGk=' });
+  await assert.rejects(odd.registry.snapshot(4, {}), /unexpected format/);
 });

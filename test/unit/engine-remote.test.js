@@ -192,3 +192,63 @@ test('stopped loops write no heartbeat', async () => {
   await env.tick();
   assert.equal(env.run()?.lastTickAt ?? null, null);
 });
+
+// ---- snapshotRect: measure only, never touch the page ----
+
+const rectMsg = (env, extra) => env.command2('looping/snapshotRect', extra);
+
+function layout(env, boxes) {
+  const { window } = env;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+  window.Element.prototype.getBoundingClientRect = function () { return boxes[this.id] || { left: 0, top: 0, width: 0, height: 0 }; };
+}
+
+test('snapshotRect without a selector reports only the viewport', async () => {
+  const { env } = await boot();
+  withMessages(env);
+  layout(env, {});
+  const res = await rectMsg(env, {});
+  assert.equal(res.ok, true);
+  assert.deepEqual({ ...res.viewport }, { width: 1000, height: 600, dpr: 1 });
+  assert.equal(res.rect, null);
+});
+
+test('snapshotRect finds the first or last match and clips it to the viewport', async () => {
+  const { env } = await boot();
+  withMessages(env);
+  env.document.body.insertAdjacentHTML('beforeend', '<div class="m" id="m1">a</div><div class="m" id="m2">b</div>');
+  layout(env, { m1: { left: 10, top: 10, width: 100, height: 50 }, m2: { left: 0, top: 550, width: 200, height: 100 } });
+  const first = await rectMsg(env, { selector: '.m' });
+  assert.deepEqual({ ...first.rect }, { x: 10, y: 10, width: 100, height: 50 });
+  assert.equal(first.matches, 2);
+  const last = await rectMsg(env, { selector: '.m', last: true });
+  assert.deepEqual({ ...last.rect }, { x: 0, y: 550, width: 200, height: 50 });
+  assert.equal(last.fraction, 0.5);
+});
+
+test('snapshotRect explains an off-screen element and never scrolls, focuses or clicks', async () => {
+  const { env } = await boot();
+  withMessages(env);
+  env.document.body.insertAdjacentHTML('beforeend', '<button class="far" id="far">x</button>');
+  layout(env, { far: { left: 0, top: 5000, width: 80, height: 30 } });
+  const events = [];
+  env.window.scrollTo = () => events.push('scrollTo');
+  env.window.Element.prototype.scrollIntoView = () => events.push('scrollIntoView');
+  env.window.HTMLElement.prototype.focus = () => events.push('focus');
+  env.document.getElementById('far').addEventListener('click', () => events.push('click'));
+  const res = await rectMsg(env, { selector: '.far' });
+  assert.equal(res.ok, true);
+  assert.equal(res.rect, null);
+  assert.match(res.reason, /outside the visible area/);
+  assert.deepEqual(events, [], 'the page was left exactly as it was');
+});
+
+test('snapshotRect rejects a missing element, an invalid selector and an over-long selector', async () => {
+  const { env } = await boot();
+  withMessages(env);
+  layout(env, {});
+  assert.match((await rectMsg(env, { selector: '.nothing-here' })).error, /No element matches/);
+  assert.match((await rectMsg(env, { selector: 'div[' })).error, /not a valid CSS selector/);
+  assert.match((await rectMsg(env, { selector: 'a'.repeat(500) })).error, /too long/);
+});

@@ -8,7 +8,7 @@ const MASK = '********';
 let storedKey = '';
 
 function readForm() {
-  const raw = { enabled: $('enabled').checked, allowedSenders: $('allowedSenders').value };
+  const raw = { enabled: $('enabled').checked, allowSnapshots: $('allowSnapshots').checked, allowedSenders: $('allowedSenders').value };
   for (const f of FIELDS) raw[f] = $(f).value;
   if (raw.apiKey === MASK) raw.apiKey = storedKey;
   return raw;
@@ -17,6 +17,7 @@ function readForm() {
 function fillForm(cfg) {
   storedKey = cfg.apiKey;
   $('enabled').checked = cfg.enabled;
+  $('allowSnapshots').checked = cfg.allowSnapshots;
   for (const f of FIELDS) $(f).value = cfg[f];
   $('apiKey').value = cfg.apiKey ? MASK : '';
   $('allowedSenders').value = cfg.allowedSenders.join('\n');
@@ -47,6 +48,14 @@ async function ensureHostPermission(serverUrl) {
   return granted ? { ok: true } : { ok: false, error: `Permission to contact ${origin} was not granted.` };
 }
 
+// Screen capture is gated by the browser behind <all_urls>. It is asked for only
+// when snapshots are switched on, and from a click, which the browser requires.
+async function ensureCapturePermission() {
+  if (await chrome.permissions.contains({ origins: ['<all_urls>'] })) return { ok: true };
+  const granted = await chrome.permissions.request({ origins: ['<all_urls>'] });
+  return granted ? { ok: true } : { ok: false, error: 'Snapshots need permission to capture tabs; it was not granted, so they stay off.' };
+}
+
 async function save() {
   const cfg = B.sanitizeBotConfig(readForm());
   const problems = cfg.enabled ? B.validateBotConfig(cfg) : [];
@@ -61,10 +70,18 @@ async function save() {
       return say('Not saved.', true);
     }
   }
+  let snapshotNote = null;
+  if (cfg.allowSnapshots) {
+    const cap = await ensureCapturePermission();
+    if (!cap.ok) {
+      cfg.allowSnapshots = false;
+      snapshotNote = { ok: false, text: cap.error };
+    }
+  }
   await chrome.storage.local.set({ [B.BOT_CONFIG_KEY]: cfg });
   fillForm(cfg);
-  showSteps([]);
-  say(cfg.enabled ? 'Saved. The bot is starting.' : 'Saved. The bot is off.');
+  showSteps(snapshotNote ? [snapshotNote] : []);
+  say(snapshotNote ? 'Saved, but snapshots stay off.' : cfg.enabled ? 'Saved. The bot is starting.' : 'Saved. The bot is off.', Boolean(snapshotNote));
   refreshState();
 }
 

@@ -48,6 +48,7 @@
       "js": [
         "src/common.js",
         "src/queue.js",
+        "src/snapshot.js",
         "src/adapters.js",
         "src/content.js"
       ],
@@ -69,6 +70,7 @@
     "128": "icons/icon128.png"
   },
   "optional_host_permissions": [
+    "<all_urls>",
     "https://*/*",
     "http://localhost/*",
     "http://127.0.0.1/*"

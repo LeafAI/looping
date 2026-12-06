@@ -16,6 +16,7 @@
     'new-chat': 'newchat',
     'new-session': 'newsession', ns: 'newsession',
     reload: 'refresh',
+    screenshot: 'snap', shot: 'snap', snapshot: 'snap',
     config: 'set',
   };
 
@@ -38,6 +39,13 @@
   const PLAIN = new Set(['help', 'tabs', 'status', 'queue', 'start', 'stop', 'send', 'newchat', 'reset', 'refresh', 'clear']);
 
   const BUILDERS = {
+    snap(rest) {
+      const text = rest.trim();
+      if (!text) return ok({ type: 'snap', selector: '', last: false });
+      const last = /^last\s+/i.test(text);
+      const checked = L.snapshot.validateSelector(last ? text.replace(/^last\s+/i, '') : text);
+      return checked.error ? fail(`${checked.error} Usage: snap [last] [css selector]`) : ok({ type: 'snap', selector: checked.selector, last });
+    },
     use(rest) {
       const tab = rest.trim().replace(/^@/, '');
       return tab ? ok({ type: 'use', target: tab }) : fail('Usage: use <tab label or id>');

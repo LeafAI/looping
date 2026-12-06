@@ -44,6 +44,12 @@
     <p class="hint">You are told when a loop starts, finishes, stops, errors, opens a new chat session, or its tab stops responding.</p>
   </section>
 
+  <section class="card">
+    <h2>Snapshots <small>(optional)</small></h2>
+    <label class="check"><input id="allowSnapshots" type="checkbox"> <span><b>Allow snapshots</b> — the <code>snap</code> command</span></label>
+    <p class="hint">Lets the bot bring a chat tab to the front and post a screenshot of what is visible (or of one element) to the command topic. A snapshot shows <b>everything on screen</b>, including your conversation, and it is uploaded to your Zulip. Saving asks the browser for permission to capture tabs on all sites; that is how the browser gates screen capture, and it is requested only if you tick this.</p>
+  </section>
+
   <div class="buttons">
     <button id="save" class="primary">Save</button>
     <button id="test">Test connection</button>

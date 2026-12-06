@@ -16,6 +16,7 @@
     allowedSenders: [],
     notifyEveryRounds: 0,
     hangAfterSec: 180,
+    allowSnapshots: false,
   });
 
   const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -61,6 +62,7 @@
       allowedSenders: [...new Set(senders.map((s) => String(s).trim().toLowerCase()).filter(Boolean))],
       notifyEveryRounds: L.clampInt(r.notifyEveryRounds, 0, 1000, DEFAULT_BOT_CONFIG.notifyEveryRounds),
       hangAfterSec: L.clampInt(r.hangAfterSec, 60, 86400, DEFAULT_BOT_CONFIG.hangAfterSec),
+      allowSnapshots: Boolean(r.allowSnapshots),
     };
   }
 

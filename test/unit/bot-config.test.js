@@ -51,3 +51,11 @@ test('isReady needs enabled and a valid config; cursorKey tracks server, account
   assert.notEqual(a, B.cursorKey(B.sanitizeBotConfig({ ...good, email: 'x@z.example.com' })));
   assert.equal(a, B.cursorKey(B.sanitizeBotConfig({ ...good, commandTopic: 'different topic' })), 'topic changes need no new queue');
 });
+
+test('snapshots are off unless explicitly enabled', () => {
+  assert.equal(B.sanitizeBotConfig({}).allowSnapshots, false);
+  assert.equal(B.sanitizeBotConfig({ allowSnapshots: true }).allowSnapshots, true);
+  assert.equal(B.sanitizeBotConfig({ allowSnapshots: 'yes' }).allowSnapshots, true);
+  assert.equal(B.sanitizeBotConfig({ allowSnapshots: 0 }).allowSnapshots, false);
+  assert.equal(B.DEFAULT_BOT_CONFIG.allowSnapshots, false);
+});

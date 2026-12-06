@@ -464,6 +464,27 @@
     return { started: true, queueLength: cfg.queue.length };
   }
 
+  // Reports where an element (or the whole view) is, in viewport CSS pixels.
+  // This only measures: it never scrolls, focuses or clicks, so the page the
+  // user is looking at is left exactly as it is.
+  async function snapshotRect(msg) {
+    const viewport = { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 };
+    if (!msg.selector) return { viewport, rect: null, matches: 0 };
+    const checked = L.snapshot.validateSelector(msg.selector);
+    if (checked.error) throw new Error(checked.error);
+    let nodes;
+    try {
+      nodes = Array.from(document.querySelectorAll(checked.selector));
+    } catch (_) {
+      throw new Error('That is not a valid CSS selector.');
+    }
+    if (!nodes.length) throw new Error('No element matches that selector on the page.');
+    const node = msg.last ? nodes[nodes.length - 1] : nodes[0];
+    const box = node.getBoundingClientRect();
+    const seen = L.snapshot.visibleRect({ left: box.left, top: box.top, width: box.width, height: box.height }, viewport);
+    return { viewport, matches: nodes.length, rect: seen.ok ? seen.rect : null, fraction: seen.ok ? seen.fraction : 0, reason: seen.ok ? '' : seen.reason };
+  }
+
   async function resetRun() {
     const run = await loadRun();
     await patchRun(run, { round: 0, index: 0, sessionRounds: 0, sessions: 1, lastSessionId: run.sessionId, failures: 0, status: run.running ? run.status : 'stopped', message: '' }, 'Counters reset');
@@ -476,6 +497,7 @@
     'looping/sendNow': () => exclusive(sendNow),
     'looping/newChatNow': () => exclusive(newChatNow),
     'looping/reset': () => exclusive(resetRun),
+    'looping/snapshotRect': (msg) => snapshotRect(msg),
     'looping/queueOp': (msg) => exclusive(() => queueOp(msg)),
     'looping/newSession': (msg) => exclusive(() => newSession(msg)),
   };

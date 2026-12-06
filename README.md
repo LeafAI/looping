@@ -98,6 +98,7 @@ Send these in the command topic. With one chat tab open no prefix is needed; wit
 | `newchat` | Open a new chat in the tab. |
 | `reset` | Zero the round and session counters. |
 | `refresh` | Reload the tab and keep looping. If the page is stuck (not answering at all), it is replaced by a fresh tab at the same URL and the queue, settings and label move across. |
+| `snap` · `snap <selector>` | Bring the tab to the front and post a screenshot of what is visible, or of one element (see Snapshots below). Off until you tick **Allow snapshots**. |
 | `newsession [clean]` | Fresh chat in the same tab with fresh counters. Plain `newsession` keeps the queue. With `clean` the queue is replaced by the messages that follow (same `---` format); `newsession clean` alone empties it. |
 | `set <key> <value>` | Change `interval`, `rounds`, `persession`, `cycle`, `newchat` or `label`. |
 | `use <label>` | Default tab for commands without `@label`. |
@@ -114,6 +115,27 @@ Draft release notes
 ```
 
 Queue edits keep the loop on the right message: removing or inserting a message before the one that is next does not skip or repeat anything. If a tab's page is hung, queue edits are still applied directly to its stored queue and take effect when the page recovers.
+
+### Snapshots
+
+`snap` posts a screenshot of a chat tab to the command topic, so you can look at the page remotely.
+
+```
+snap                                  the whole visible area of the only tab
+@work snap                            the visible area of the tab called "work"
+snap #prompt-textarea                 just that element
+snap last [data-message-author-role="assistant"]    the last matching element
+```
+
+- **The tab comes to the front and stays there.** The browser can only capture the tab that is on screen, so `snap` activates the tab and its window and leaves them that way; it does not switch back.
+- **Only what is visible.** An element that is scrolled out of view is reported, not scrolled to, so your page is left exactly as it was. An element that is only partly visible is captured as far as it shows, and the reply says what percentage that was.
+- **A selector matching several elements** uses the first, or the last with `snap last <selector>`; the reply says how many matched.
+- The reply names the tab and image size and links the PNG, which is uploaded to your Zulip.
+- The popup has a **Snapshot** button that saves a PNG of the current tab to your downloads, with no Zulip involved.
+
+Snapshots are **opt-in**, because an image shows everything on screen, including your conversation, and it is uploaded to your Zulip. Tick **Allow snapshots** in the bot settings. The browser only lets an extension capture a tab when it holds the all-sites permission, so saving asks for that permission, and only if you tick the box. Without the permission or the tick, `snap` answers with an explanation and captures nothing.
+
+Limits: the browser allows about two captures per second; very large images may exceed your Zulip's upload limit (the reply says so); and a minimised window cannot be captured.
 
 ### Notifications
 
@@ -146,6 +168,7 @@ Turning the bot on does not announce tabs that were already running; only change
 node test/e2e.mjs                 # uses Google Chrome on macOS
 node test/e2e.mjs /path/to/chrome # any Chromium-family binary
 node test/e2e-zulip.mjs           # the Zulip bot, against a mock Zulip server
+node test/e2e-snap.mjs            # the snap command: real capture, PNG size and pixel checks
 ```
 
 The script loads the extension through the DevTools protocol (`Extensions.loadUnpacked`), because current Chrome releases ignore `--load-extension`. It then runs a loop with a 3-message queue against the mock page, forces a context-full notice, and checks the round limit and new-chat behaviour. It also exercises the popup's queue editing. `test/e2e-zulip.mjs` runs the same browser against `test/support/mock-zulip.mjs`, a small in-memory Zulip server, and drives the bot end to end: queue edits, start and finish notifications on a separate channel, `newsession clean`, replacing a genuinely hung tab, sender restrictions and event-queue expiry. It needs Node 22 or later.
@@ -165,6 +188,7 @@ src/adapters.js    per-site DOM access, context-full detection, message sending
 src/content.js     the loop engine (runs in each chat tab) and the on-page status pill
 src/queue.js       pure queue/settings edits shared by the popup, the engine and the bot
 src/sites.js       the supported chat sites
+src/snapshot.js    selector checks, visible-area clipping and bitmap cropping for snapshots
 src/bot/           Zulip bot: API client, command parser, handlers, notifier, polling loop
 src/background.js  per-tab cleanup, toolbar badge, and the bot's lifecycle (alarms + long poll)
 popup/             queue editor, settings and status UI

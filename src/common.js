@@ -15,6 +15,8 @@
     extraFullPatterns: '',
     sessionIdPattern: '',
     label: '',
+    thinkMode: false,
+    thinkMax: false,
   });
 
   // Engine-owned, written only by the content script. One per tab.
@@ -75,6 +77,8 @@
       extraFullPatterns: typeof r.extraFullPatterns === 'string' ? r.extraFullPatterns : '',
       sessionIdPattern: typeof r.sessionIdPattern === 'string' ? r.sessionIdPattern.trim() : '',
       label: typeof r.label === 'string' ? r.label.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 24) : '',
+      thinkMode: r.thinkMode === undefined ? DEFAULT_CFG.thinkMode : Boolean(r.thinkMode),
+      thinkMax: r.thinkMax === undefined ? DEFAULT_CFG.thinkMax : Boolean(r.thinkMax),
     };
   }
 

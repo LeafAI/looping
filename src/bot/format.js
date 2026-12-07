@@ -115,7 +115,7 @@
     '- `refresh` — reload the tab (for a hung page) and keep looping',
     '- `snap` — bring the tab to the front and post a screenshot of what is visible; `snap <css selector>` crops to one element (`snap last <selector>` takes the last match). Needs "Allow snapshots" in the settings',
     '- `newsession [clean]` — fresh chat in the same tab; with `clean` the queue is replaced by the messages that follow (same `---` format; none = empty queue)',
-    '- `set <interval|rounds|persession|cycle|newchat|label> <value>`',
+    '- `set <interval|rounds|persession|cycle|newchat|label|think|thinkmax> <value>`',
     '',
     '**Which tab?** With one tab no prefix is needed. With several, use `@label command`, or `use <label>` to set a default for this channel.',
   ].join('\n');

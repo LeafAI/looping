@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEnv, ENGINE_SCRIPTS, CHAT_BODY, installChatPage, settle, waitFor } from './helpers.js';
+import { createEnv, ENGINE_SCRIPTS, CHAT_BODY, installChatPage, installThinkingUi, installGrokPicker, settle, waitFor } from './helpers.js';
 
 const QUEUE = [{ id: 'a', text: 'first' }, { id: 'b', text: 'second' }, { id: 'c', text: 'third' }];
 
@@ -713,4 +713,121 @@ test('a script injected after a reload starts normally on a page whose old scrip
   env.chrome.runtime.id = 'test-extension-id';
   env.load('src/content.js');
   await waitFor(() => env.window.Looping.engineStarted === true, 'new engine started', 3000);
+});
+
+// ------------------------------------------------------------ thinking mode
+
+async function bootThinking(cfg = {}, { withUi = true, ui: uiOpts } = {}) {
+  const { env, page } = await boot(cfg);
+  const ui = withUi ? installThinkingUi(env, uiOpts) : null;
+  // A new chat on the real site starts with thinking off.
+  env.document.querySelector('[data-testid="create-new-chat-button"]').addEventListener('click', () => ui && ui.reset());
+  return { env, page, ui };
+}
+
+const thinkLogs = (env) => logs(env).filter((m) => m.startsWith('Think mode:'));
+
+test('thinking mode is off by default: the picker is never touched', async () => {
+  const { env, page, ui } = await bootThinking();
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 2);
+  assert.equal(ui.opened, 0);
+  assert.equal(ui.thinking, false);
+  assert.deepEqual(thinkLogs(env), []);
+});
+
+test('thinking mode is switched on before the first message is sent', async () => {
+  const { env, page, ui } = await bootThinking({ thinkMode: true });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'first send');
+  assert.equal(ui.thinking, true, 'on by the time the message went out');
+  assert.equal(ui.level, 'Standard', 'level left alone without thinkMax');
+  assert.deepEqual(page.userMessages(), ['first']);
+  assert.match(thinkLogs(env)[0], /thinking turned on/);
+});
+
+test('thinkMax also raises the level to the highest one', async () => {
+  const { env, page, ui } = await bootThinking({ thinkMode: true, thinkMax: true });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'first send');
+  assert.equal(ui.thinking, true);
+  assert.equal(ui.level, 'Heavy');
+  assert.match(thinkLogs(env)[0], /Heavy/);
+});
+
+test('thinkMax without thinkMode does nothing', async () => {
+  const { env, page, ui } = await bootThinking({ thinkMax: true });
+  await env.command('looping/start');
+  await waitFor(() => page.userMessages().length === 1, 'first send');
+  assert.equal(ui.opened, 0);
+});
+
+test('thinking is applied once per session, not before every message', async () => {
+  const { env, page, ui } = await bootThinking({ thinkMode: true, thinkMax: true, maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 4);
+  assert.equal(thinkLogs(env).length, 1);
+  const opened = ui.opened;
+  await drive(env, page, (r) => r.round >= 5);
+  assert.equal(ui.opened, opened, 'the picker was not opened again');
+});
+
+test('a new chat starts with thinking off, so it is applied again in each session', async () => {
+  const { env, page, ui } = await bootThinking({ thinkMode: true, thinkMax: true, roundsPerSession: 1, maxRounds: 0 });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.sessions >= 3 && r.round >= 3);
+  assert.ok(thinkLogs(env).length >= 3, thinkLogs(env).join(' | '));
+  assert.equal(ui.thinking, true);
+  assert.equal(ui.level, 'Heavy');
+});
+
+test('a page without a thinking control never blocks the loop and is retried only a few times', async () => {
+  const { env, page } = await bootThinking({ thinkMode: true, maxRounds: 0 }, { withUi: false });
+  await env.command('looping/start');
+  await drive(env, page, (r) => r.round >= 6);
+  assert.equal(page.userMessages().length >= 6, true, 'every message still went out');
+  const t = thinkLogs(env);
+  assert.equal(t.length, 3);
+  assert.match(t[0], /could not find the thinking control.*will retry/);
+  assert.doesNotMatch(t[2], /will retry/);
+});
+
+test('an unsupported site is reported once and the loop carries on', async () => {
+  const env = createEnv({ url: 'https://example.com/', body: '<main></main><form><textarea id="t"></textarea><button type="submit" aria-label="Send">s</button></form>', scripts: ENGINE_SCRIPTS });
+  const box = env.document.getElementById('t');
+  env.document.querySelector('button').addEventListener('click', () => { box.value = ''; });
+  await env.setCfg({ queue: QUEUE, intervalSec: 5, maxRounds: 0, thinkMode: true });
+  await waitFor(() => env.intervals.length >= 2, 'engine boot');
+  await env.command('looping/start');
+  await waitFor(() => env.run()?.round >= 1, 'first send');
+  const t = thinkLogs(env);
+  assert.equal(t.length, 1);
+  assert.match(t[0], /not supported/);
+});
+
+test('Grok thinking mode switches the model menu to Heavy before the first message', async () => {
+  const env = createEnv({
+    url: 'https://grok.com/c/abc123def456',
+    body: '<form><textarea id="prompt"></textarea><button type="submit" aria-label="Submit">Send</button></form>',
+    scripts: ENGINE_SCRIPTS,
+  });
+  const box = env.document.getElementById('prompt');
+  const sent = [];
+  env.document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+  env.document.querySelector('button[type="submit"]').addEventListener('click', () => {
+    sent.push(box.value);
+    box.value = '';
+  });
+  const ui = installGrokPicker(env, { mode: 'Fast', locked: [] });
+  await env.setCfg({ queue: QUEUE, intervalSec: 5, maxRounds: 1, thinkMode: true, thinkMax: true });
+  await waitFor(() => env.intervals.length >= 2, 'engine boot');
+  // Grok treats recent DOM changes as "still replying". The picker was just
+  // inserted, so let that activity go quiet before starting.
+  env.advance(3000);
+  await env.command('looping/start');
+  await waitFor(() => sent.length === 1, 'first send');
+  assert.deepEqual(sent, ['first']);
+  assert.equal(ui.mode, 'Heavy');
+  assert.deepEqual(ui.picked, ['Heavy']);
+  assert.match(thinkLogs(env)[0], /switched to Heavy/);
 });

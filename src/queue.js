@@ -21,6 +21,8 @@
     cycle: { key: 'cycle', type: 'bool' },
     newchat: { key: 'autoNewChat', type: 'bool' },
     label: { key: 'label', type: 'label' },
+    think: { key: 'thinkMode', type: 'bool' },
+    thinkmax: { key: 'thinkMax', type: 'bool' },
   };
 
   const fail = (error) => ({ ok: false, error });

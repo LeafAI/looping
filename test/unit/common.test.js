@@ -219,3 +219,13 @@ test('ownTextMatcher matches any of several templates', () => {
   assert.equal(m('second template of other text 9'), true);
   assert.equal(m('third template nobody wrote 9'), false);
 });
+
+test('thinking options are off by default and survive sanitising', () => {
+  const d = L.sanitizeCfg({});
+  assert.equal(d.thinkMode, false);
+  assert.equal(d.thinkMax, false);
+  const on = L.sanitizeCfg({ thinkMode: true, thinkMax: 1 });
+  assert.equal(on.thinkMode, true);
+  assert.equal(on.thinkMax, true);
+  assert.equal(L.sanitizeCfg({ thinkMode: 0 }).thinkMode, false);
+});

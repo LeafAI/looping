@@ -234,3 +234,127 @@ export function installChatPage(env, { accept = true } = {}) {
   });
   return page;
 }
+
+// A ChatGPT-shaped model picker. Like the Radix menus the real site uses it
+// opens on pointerdown only (a bare click does nothing), closes on Escape, and
+// shows a Thinking chip next to the composer while thinking is on.
+//   levels   the level rows that appear once thinking is on
+//   submenu  levels sit behind a Thinking time row instead of in the menu
+export function installThinkingUi(env, { levels = ['Light', 'Standard', 'Extended', 'Heavy'], submenu = false, thinking = false, level = 'Standard' } = {}) {
+  const { document } = env;
+  const ui = { open: false, sub: false, thinking, level, opened: 0, picked: [] };
+  const picker = document.createElement('button');
+  picker.setAttribute('data-testid', 'model-switcher-dropdown-button');
+  picker.textContent = 'ChatGPT';
+  const chip = document.createElement('button');
+  chip.id = 'think-chip';
+  chip.textContent = 'Thinking';
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  document.querySelector('form').append(picker);
+  document.body.append(menu);
+
+  const row = (text, onClick, checked) => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'menuitem');
+    el.textContent = text;
+    if (checked) el.setAttribute('aria-checked', 'true');
+    el.addEventListener('click', () => {
+      ui.picked.push(text);
+      onClick();
+    });
+    menu.append(el);
+  };
+  const render = () => {
+    menu.replaceChildren();
+    if (ui.thinking) document.querySelector('form').append(chip);
+    else chip.remove();
+    if (!ui.open) return;
+    const close = () => { ui.open = false; ui.sub = false; render(); };
+    row('Auto', close);
+    row('Thinking', () => { ui.thinking = true; close(); }, ui.thinking);
+    if (!ui.thinking) return;
+    if (submenu && !ui.sub) return row('Thinking time', () => { ui.sub = true; render(); });
+    for (const name of levels) row(name, () => { ui.level = name; close(); }, ui.level === name);
+  };
+  picker.addEventListener('pointerdown', () => {
+    ui.open = !ui.open;
+    ui.sub = false;
+    if (ui.open) ui.opened += 1;
+    render();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { ui.open = false; ui.sub = false; render(); }
+  });
+  // A fresh chat starts with thinking off again, as on the real site.
+  ui.reset = () => { ui.thinking = false; ui.level = 'Standard'; ui.open = false; render(); };
+  render();
+  return ui;
+}
+
+// grok.com model menu. The trigger is #model-select-trigger and its
+// aria-label is "Model: <tier>". Each row is one line of "Name subtitle",
+// the way the live menu reads when the subtitle is inline, and a locked tier
+// also says "Requires SuperGrok". Opens on pointerdown, closes on Escape or
+// on a choice. `stick: false` accepts the click but leaves the trigger unchanged.
+export function installGrokPicker(env, {
+  mode = 'Fast',
+  locked = ['Auto', 'Expert', 'Heavy'],
+  stick = true,
+  modes = [
+    ['Fast', 'Quick responses'],
+    ['Build', 'Build apps and sites'],
+    ['Auto', 'Chooses Fast or Expert'],
+    ['Expert', 'Thinks hard \u00b7 Grok 4.7'],
+    ['Heavy', 'Team of Experts \u00b7 Grok 4.7'],
+  ],
+} = {}) {
+  const { document } = env;
+  const ui = { mode, open: false, opened: 0, picked: [] };
+  const trigger = document.createElement('button');
+  trigger.id = 'model-select-trigger';
+  trigger.type = 'button';
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  document.body.append(trigger, menu);
+
+  const paintTrigger = () => {
+    trigger.textContent = ui.mode;
+    trigger.setAttribute('aria-label', `Model: ${ui.mode}`);
+  };
+  const render = () => {
+    menu.replaceChildren();
+    if (!ui.open) return;
+    for (const [name, subtitle] of modes) {
+      const el = document.createElement('div');
+      el.setAttribute('role', 'menuitemradio');
+      const lockedRow = locked.includes(name);
+      el.textContent = lockedRow ? `${name} ${subtitle} Requires SuperGrok` : `${name} ${subtitle}`;
+      if (ui.mode === name) el.setAttribute('aria-checked', 'true');
+      el.addEventListener('click', () => {
+        if (lockedRow) return;
+        ui.picked.push(name);
+        if (!stick) return;
+        ui.mode = name;
+        ui.open = false;
+        paintTrigger();
+        render();
+      });
+      menu.append(el);
+    }
+  };
+  trigger.addEventListener('pointerdown', () => {
+    ui.open = !ui.open;
+    if (ui.open) ui.opened += 1;
+    render();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && ui.open) {
+      ui.open = false;
+      render();
+    }
+  });
+  paintTrigger();
+  render();
+  return ui;
+}

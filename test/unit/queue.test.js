@@ -109,7 +109,10 @@ test('set validates each setting by type and range', () => {
   assert.equal(set('newchat', 'YES').cfg.autoNewChat, true);
   assert.equal(set('label', 'work').cfg.label, 'work');
   assert.equal(set('label', '').cfg.label, '');
-  for (const [k, v] of [['interval', '0'], ['interval', 'abc'], ['interval', '1.5'], ['rounds', '-1'], ['cycle', 'maybe'], ['label', 'has space'], ['label', 'x'.repeat(30)], ['nope', '1']]) {
+  assert.equal(set('think', 'on').cfg.thinkMode, true);
+  assert.equal(set('thinkmax', 'yes').cfg.thinkMax, true);
+  assert.equal(set('think', 'off').cfg.thinkMode, false);
+  for (const [k, v] of [['interval', '0'], ['interval', 'abc'], ['interval', '1.5'], ['rounds', '-1'], ['cycle', 'maybe'], ['think', 'sometimes'], ['label', 'has space'], ['label', 'x'.repeat(30)], ['nope', '1']]) {
     assert.equal(set(k, v).ok, false, `${k}=${v}`);
   }
   assert.match(set('nope', '1').error, /interval/);

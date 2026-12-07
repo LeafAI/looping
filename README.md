@@ -44,6 +44,8 @@ IDs are found automatically for ChatGPT, Claude, Grok, DeepSeek, Gemini and Kimi
 | Loop the queue | On: restart from the first message after the last one. Off: stop after the last message. |
 | Open a new chat when the context is full | Detects "maximum length / conversation too long / start a new chat" notices and opens a fresh chat. |
 | New chat every N rounds | Also rotate the chat proactively every N rounds. |
+| Turn on thinking mode before sending | Off by default. Before a send, switches the site's thinking / reasoning mode on: the model picker on ChatGPT, the DeepThink button on DeepSeek, or Expert in Grok's model menu (Fast, Build and Auto do not count). Done once per chat session (a new chat starts with it off again). If the control cannot be found the loop keeps going without it, and the result is in the activity log. |
+| Use the highest thinking level | Off by default, and only used while thinking mode is on. Picks the highest level the site offers (Heavy, or Extended on plans without it, on ChatGPT; Heavy on Grok, or Expert when Heavy says Requires SuperGrok). DeepSeek has no levels, so this has no effect there. |
 | First message in every new chat | Optional handoff prompt sent first in each new chat. |
 | Session ID pattern | Optional regex to extract the chat ID from the URL when auto-detection does not fit the site. |
 | Extra "context full" phrases | One regex per line, for sites or languages not covered by the defaults. |
@@ -100,7 +102,7 @@ Send these in the command topic. With one chat tab open no prefix is needed; wit
 | `refresh` | Reload the tab and keep looping. If the page is stuck (not answering at all), it is replaced by a fresh tab at the same URL and the queue, settings and label move across. |
 | `snap` · `snap <selector>` | Bring the tab to the front and post a screenshot of what is visible, or of one element (see Snapshots below). Off until you tick **Allow snapshots**. |
 | `newsession [clean]` | Fresh chat in the same tab with fresh counters. Plain `newsession` keeps the queue. With `clean` the queue is replaced by the messages that follow (same `---` format); `newsession clean` alone empties it. |
-| `set <key> <value>` | Change `interval`, `rounds`, `persession`, `cycle`, `newchat` or `label`. |
+| `set <key> <value>` | Change `interval`, `rounds`, `persession`, `cycle`, `newchat`, `think`, `thinkmax` or `label`. |
 | `use <label>` | Default tab for commands without `@label`. |
 
 Examples:
@@ -177,6 +179,8 @@ The script loads the extension through the DevTools protocol (`Extensions.loadUn
 
 Every site-specific selector lives in the `PROVIDERS` table in `src/adapters.js` (composer, send button, stop button, new-chat link). Context-full phrases are in `FULL_PATTERNS` in the same file. If a site stops working, patch those entries. You can also add phrases from the popup without touching code.
 
+Thinking mode has its own `think` entry on a provider: `control` (the label of the composer button), `menus` (selectors of the buttons that open the picker), `enableItem` and `levelItem` (labels of the menu rows), and `levels`. It matches visible labels and ARIA state rather than class names, and ChatGPT's menus are opened with a full pointer sequence because they ignore a plain click. Grok has no separate thinking switch, so its entry is an `order` of model tiers (Fast, Build, Auto, Expert, Heavy) plus `thinkAt`, the first tier that thinks (Expert). Each pattern matches the start of the row's label, so a subtitle such as "Thinks hard" can sit on the same line. A row whose text matches `locked` (on Grok, "Requires SuperGrok") is never clicked; if every thinking tier is locked the loop says so once and sends anyway. A provider without a `think` entry is reported as unsupported in the log and the loop carries on. Turning thinking mode off later does not switch the site's thinking off; it only stops Looping from touching it.
+
 To support a new site by default, add a provider entry and add its origin to `host_permissions` and `content_scripts.matches` in `manifest.json`.
 
 ## Layout
@@ -198,6 +202,7 @@ test/              mock chat page and the end-to-end script
 
 ## Known limits
 
+- The thinking-mode selectors are the most fragile part: the unit tests drive a faithful fake of the ChatGPT picker, the DeepSeek toggle and the Grok model menu, but the real pages can only be checked by hand, and they change their UI often. Try it on a throwaway chat first and read the activity log.
 - Selectors for the built-in sites are best-effort. Only ChatGPT is the primary target, and none of the real sites have been exercised by the automated test, which uses the mock page and the generic mode.
 - Chrome may throttle timers in background tabs. Looping keeps working, but the interval can drift. A tab that is discarded or put to sleep stops the loop until it is reloaded.
 - A loop survives a page reload and the navigation that opens a new chat. It does not survive closing the tab or restarting the browser.

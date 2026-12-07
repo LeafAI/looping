@@ -9,6 +9,8 @@ const SETTINGS = {
   roundsPerSession: { el: 'roundsPerSession', type: 'number' },
   cycle: { el: 'cycle', type: 'bool' },
   autoNewChat: { el: 'autoNewChat', type: 'bool' },
+  thinkMode: { el: 'thinkMode', type: 'bool' },
+  thinkMax: { el: 'thinkMax', type: 'bool' },
   newSessionPrompt: { el: 'newSessionPrompt', type: 'text' },
   extraFullPatterns: { el: 'extraFullPatterns', type: 'text' },
   sessionIdPattern: { el: 'sessionIdPattern', type: 'text' },
@@ -247,6 +249,13 @@ function renderSettings() {
     if (spec.type === 'bool') el.checked = cfg[key];
     else el.value = cfg[key];
   }
+  syncThinkUi();
+}
+
+// The level only means something while thinking mode is on.
+function syncThinkUi() {
+  $('thinkMax').disabled = !cfg.thinkMode;
+  $('thinkMaxRow').classList.toggle('off', !cfg.thinkMode);
 }
 
 function renderAll() {
@@ -272,6 +281,7 @@ function bindSettings() {
       const value = spec.type === 'bool' ? el.checked : spec.type === 'number' ? el.value : el.value;
       if (spec.type === 'number' && el.value === '') return;
       updateCfg({ [key]: value });
+      syncThinkUi();
     });
     el.addEventListener('change', () => {
       cfg = L.sanitizeCfg(cfg);

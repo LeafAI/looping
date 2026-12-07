@@ -17,6 +17,7 @@
   const MAX_LOG = 40;
   const MAX_EMPTY_ROTATIONS = 3;
   const HEARTBEAT_MS = 10000;
+  const MAX_THINK_TRIES = 3;
 
   let tabId = null;
   let provider = A.current();
@@ -27,6 +28,9 @@
   let lastSig = '';
   let reloadedDuringNewChat = false;
   let lastTyped = '';
+  let thinkKey = '';
+  let thinkTries = 0;
+  let thinkDone = false;
   let retired = false;
   let overlay = null;
   const timers = [];
@@ -249,6 +253,34 @@
     return L.ownTextMatcher(templates)(current);
   }
 
+  // Optional thinking mode. It is applied before a send, once per chat session
+  // and again if the page is seen to have switched it off, with a few attempts
+  // at most. A site whose controls it cannot find never blocks the loop: the
+  // outcome goes to the log and the message is sent anyway.
+  async function ensureThinking(run, cfg) {
+    if (!cfg.thinkMode) return run;
+    const key = String(run.sessions);
+    if (key !== thinkKey) {
+      thinkKey = key;
+      thinkTries = 0;
+      thinkDone = false;
+    }
+    if (thinkTries >= MAX_THINK_TRIES) return run;
+    if (thinkDone && provider.thinkingOn() !== false) return run;
+    thinkTries += 1;
+    let res;
+    try {
+      res = await A.applyThinking(provider, { max: cfg.thinkMax });
+    } catch (e) {
+      if (isInvalidated(e) || !contextAlive()) throw e;
+      res = { ok: false, detail: `failed (${e.message || e})` };
+    }
+    thinkDone = res.ok;
+    if (res.unsupported || res.final) thinkTries = MAX_THINK_TRIES;
+    const retry = !res.ok && thinkTries < MAX_THINK_TRIES ? ' (will retry)' : '';
+    return patchRun(run, {}, `Think mode: ${res.detail}${retry}`);
+  }
+
   async function trySend(run, cfg, trigger) {
     const preamble = run.preambleDue;
     const index = run.index % cfg.queue.length;
@@ -260,8 +292,10 @@
       if (hit) return beginNewChat(run, `context full — "${hit}"`);
     }
 
+    run = await ensureThinking(run, cfg);
     let working = await patchRun(run, { status: 'sending', message: '', nextAt: null });
-    const leftover = ownLeftover(composer, cfg);
+    // The page may have re-rendered the composer while its menus were used.
+    const leftover = ownLeftover(provider.composer(), cfg);
     lastTyped = text;
     const result = await A.sendMessage(provider, text, { force: trigger === 'manual-force' || leftover });
 

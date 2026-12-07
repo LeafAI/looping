@@ -87,6 +87,14 @@
       <span>Also new chat every N rounds <small>(0 = off)</small></span>
       <input id="roundsPerSession" type="number" min="0" max="100000" step="1">
     </label>
+    <label class="check">
+      <input id="thinkMode" type="checkbox">
+      <span>Turn on thinking mode before sending <small>(ChatGPT, DeepSeek, Grok)</small></span>
+    </label>
+    <label class="check sub" id="thinkMaxRow">
+      <input id="thinkMax" type="checkbox">
+      <span>Use the highest thinking level <small>(ChatGPT, Grok; DeepSeek has no levels)</small></span>
+    </label>
     <details>
       <summary>Advanced</summary>
       <label class="stack">
